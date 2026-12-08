@@ -401,6 +401,9 @@ client_scripts {
     'client/live_world.lua',
     'client/director_takes.lua',
     'client/take_copies.lua',
+    -- an NPC who follows this game's player: the trail first
+    'client/stalk_trail.lua',
+    'client/stalker.lua',
     'client/director_preview.lua',
     'client/director_buttons.lua',
     'client/director_runs.lua',
@@ -468,6 +471,7 @@ client_scripts {
     'tools/property_scale.lua',
     'tools/property_probe.lua',
     'tools/throw_test.lua',   -- /throwtest: try thrown items in the world
+    'tools/stalker_test.lua', -- /stalker: an NPC follows you (client/stalker.lua)
 
     -- last
     'client/ready.lua',
