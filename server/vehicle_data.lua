@@ -145,6 +145,22 @@ function VehicleData.getAll(vehicleId)
     return out
 end
 
+--- The block as its row holds it, owners and all (a fresh copy): what a car made from this one carries over
+--- (ClaimVehicle), so each key stays its resource's. nil when it carries none.
+---@param vehicleId number
+---@return table|nil
+function VehicleData.getSaved(vehicleId)
+    local block, owners = blockOf(vehicleId)
+    if not block or next(block) == nil then return nil end
+    local out = {}
+    for k, v in pairs(block) do out[k] = v end
+    out[OWNERS_FIELD] = owners
+    -- Through JSON, as the row would have it: a copy all the way down, so the two cars share no table
+    local built, encoded = pcall(json.encode, out)
+    if not built then return nil end
+    return json.decode(encoded)
+end
+
 -- ============================================
 -- Replication and persistence
 -- ============================================

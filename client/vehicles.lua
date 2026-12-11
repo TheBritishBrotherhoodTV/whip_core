@@ -1788,7 +1788,7 @@ end)
 -- Every field the server keeps (Vehicles.sanitizeProperties' APPEARANCE_FIELDS), except dirt, which
 -- changes on its own.
 local APPEARANCE_PRINT_FIELDS = {
-    'color1', 'color2', 'pearlescent', 'wheelColor',
+    'colourSet', 'color1', 'color2', 'pearlescent', 'wheelColor',
     'wheelType', 'windowTint', 'livery', 'plateIndex',
     'headlightColor', 'interiorColor', 'dashboardColor',
     'turbo', 'smokeEnabled', 'xenon',
@@ -1853,6 +1853,17 @@ end
 ---@return boolean
 local function AppearanceMatches(entity, props)
     local live = GetVehicleProperties(entity)
+
+    -- One of the model's colour sets: no native says which set a car wears, so a car with any colour at all has one
+    -- (from this game, or from the game that dressed it), and a car in colour 0 all over (as GTA V Enhanced builds
+    -- one) has none yet.
+    if props.colourSet ~= nil and props.color1 == nil and props.color2 == nil then
+        local undressed = true
+        for _, f in ipairs({ 'color1', 'color2', 'pearlescent', 'wheelColor', 'interiorColor', 'dashboardColor' }) do
+            if live[f] ~= nil and live[f] ~= 0 then undressed = false break end
+        end
+        if undressed then return false end
+    end
 
     -- Each colour on its own, as SetVehicleProperties sets it: one the props leave out is not compared
     for _, f in ipairs({ 'color1', 'color2', 'pearlescent', 'wheelColor' }) do

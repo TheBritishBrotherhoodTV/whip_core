@@ -361,8 +361,8 @@ client_scripts {
     -- after world_quad.lua
     'client/director_talk.lua',
     'client/prompt_offset.lua',
-    -- before atm.lua
-    'client/prop_prompts.lua',
+    -- before atm.lua and actions.lua
+    'client/prop_finder.lua',
     'client/atm.lua',
     'client/property_listing.lua',
     -- after streamprops.lua

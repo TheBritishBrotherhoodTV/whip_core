@@ -12,7 +12,7 @@
 -- IN THIS ORDER, so a failure leaves things as they were:
 --   1. an owned car is made (its own new id; its plate new unless one is asked for), with the
 --      session car's model (read off the car itself, from the vehicle catalog: a street car's record
---      may name no model at all), look and stats (its fuel among them);
+--      may name no model at all), look, stats (its fuel among them) and data (a resource's tuning);
 --   2. what is in its trunk and glovebox moves across, stack by stack (Stores: logged, and moved back
 --      if one will not go, with the new car taken away again);
 --   3. only then the session car goes (the point of no return), and the owned one is put where it
@@ -133,8 +133,10 @@ function Vehicles.claim(vehicleId, who, opts)
         end
         return done(false, why)
     end
-    -- Every saved stat it carries (its fuel, its damage, a resource's own), as the owned car's to start with
+    -- Every saved stat it carries (its fuel, its damage, a resource's own), as the owned car's to start with, and its
+    -- data (a resource's tuning, a fitted part), each key still its resource's
     local stats = VehicleStats.getSaved(vehicleId)
+    local carried = VehicleData.getSaved(vehicleId)
 
     -- 1. The owned car. (The session car's plate is in use until it goes: an asked-for plate equal
     -- to it is put on after, below.)
@@ -142,7 +144,7 @@ function Vehicles.claim(vehicleId, who, opts)
     if plate and plate == def.plate then plate = nil end
     local newDef, createWhy = Vehicles.create({
         ownerCharId = charId, model = model, plate = plate, state = 'garaged', garage = opts.garage,
-        properties = def.properties, vehType = def.vehType, vehStats = stats,
+        properties = def.properties, vehType = def.vehType, vehStats = stats, vehData = carried,
         -- Written but its id read back too late (Vehicles.create): this claim has already failed, and the caller undone
         -- it, so the car it made goes again rather than stand as a second owned copy (audit 20, VEH-5)
         onLate = function(late)

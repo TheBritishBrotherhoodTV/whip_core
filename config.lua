@@ -691,7 +691,8 @@ Config.AtmExtraPositions = {
     -- vector3(149.9, -1040.7, 28.4),
 }
 
--- How far out ATMs are looked for, in metres. Larger than the prompt range so a row of ATMs is found as you walk along it.
+-- How far out the nearest ATM is looked for, in metres, so its prompt is ready before you get there. Every machine
+-- close to you has its own prompt, however many stand in a row.
 Config.AtmSearchRange = 30.0
 
 -- How close you must be for the prompt to appear, and to use it.

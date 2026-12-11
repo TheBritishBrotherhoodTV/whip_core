@@ -1051,12 +1051,21 @@ function Vehicles.create(data)
         end
     end
 
+    -- The data it carries (VehicleData.getSaved: a claimed car's, each key still its resource's), written as its row
+    -- holds it; the record gets its own copy, read back the way a loaded row is
+    local vehData, vehDataJson = nil, nil
+    if type(data.vehData) == 'table' and next(data.vehData) ~= nil then
+        local built, encoded = pcall(json.encode, data.vehData)
+        if not built then return nil, 'The car\'s data could not be saved' end
+        vehData, vehDataJson = json.decode(encoded), encoded
+    end
+
     -- Written with its action's saves: a car sold at the dealership lands in one transaction with
     -- the money for it (Money.charge 'held'). A transaction answers no insert id, so the id is read
     -- back by the plate (uk_plate). About its new owner: the buyer's action, with its payment.
     local buyer = data.ownerCharId and PlayersByCharId and PlayersByCharId[data.ownerCharId]
     local ok, writeErr = Stores.commitWithAction({ {
-        query  = 'INSERT INTO `vehicles` (`ownerCharId`,`model`,`plate`,`state`,`garage`,`vehStats`,`properties`,`x`,`y`,`z`,`heading`,`trunkSlots`,`trunkMaxWeight`,`gloveboxSlots`,`gloveboxMaxWeight`,`vehType`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        query  = 'INSERT INTO `vehicles` (`ownerCharId`,`model`,`plate`,`state`,`garage`,`vehStats`,`properties`,`vehData`,`x`,`y`,`z`,`heading`,`trunkSlots`,`trunkMaxWeight`,`gloveboxSlots`,`gloveboxMaxWeight`,`vehType`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         values = {
             data.ownerCharId,
             data.model or 'adder',
@@ -1065,6 +1074,7 @@ function Vehicles.create(data)
             garage,
             next(stats) and json.encode(stats) or '{}',   -- an empty table encodes as '[]'
             propsJson,
+            vehDataJson,
             data.x or nil,
             data.y or nil,
             data.z or nil,
@@ -1097,7 +1107,7 @@ function Vehicles.create(data)
     end
 
     local function load(id)
-        return Vehicles.loadCreated(id, data, plate, garage, stats, props, vehType)
+        return Vehicles.loadCreated(id, data, plate, garage, stats, props, vehType, vehData)
     end
     if not insertId then
         print(('[whip_core:vehicle] CRITICAL: vehicle %s was created, but its id could not be read back yet — still trying')
@@ -1123,7 +1133,7 @@ end
 
 --- The record of a car Vehicles.create has just written, loaded and announced. (Split out so a car whose id was read
 --- back late is loaded the same way.)
-function Vehicles.loadCreated(insertId, data, plate, garage, stats, props, vehType)
+function Vehicles.loadCreated(insertId, data, plate, garage, stats, props, vehType, vehData)
     local def = {
         vehicleId        = insertId,
         ownerCharId      = data.ownerCharId,
@@ -1133,6 +1143,7 @@ function Vehicles.loadCreated(insertId, data, plate, garage, stats, props, vehTy
         garage           = garage,
         vehStats         = stats,
         properties       = props,
+        vehData          = vehData,   -- as a loaded row has it: its owners note is lifted out on first touch
         x                = data.x,
         y                = data.y,
         z                = data.z,
@@ -1609,8 +1620,28 @@ end
 --- dressed (not `true`) so a respawned car doesn't inherit the last entity's confirmation. See Vehicles.isDressed.
 Vehicles._dressed = {}
 
---- Put the stored appearance on the entity, where clients can find it. Called when an entity is bound and whenever
---- the appearance is written.
+--- The appearance a vehicle's entity wears: what stampAppearance writes and what Sentinel holds the key to. The stored
+--- appearance, and when it names no body colour, `colourSet` too: the game that dresses the car gives it one of its
+--- model's own colour sets (SetVehicleProperties). A car the server builds comes out of GTA V Enhanced in colour 0 all
+--- over (body, trim and dials black), where Legacy gives it one of those sets itself. The set is the vehicleId: every
+--- game reads it against the model's count of sets, so all of them pick the same one, and an owned car keeps its set
+--- from one spawn to the next without anything saved.
+---@param vehicleId number
+---@param def table
+---@return table
+function Vehicles.appearanceStamp(vehicleId, def)
+    local props = def and def.properties
+    if type(props) ~= 'table' then props = {} end
+    if props.color1 ~= nil or props.color2 ~= nil or props.customColor1 ~= nil or props.customColor2 ~= nil then
+        return props
+    end
+    local stamp = { colourSet = vehicleId }
+    for k, v in pairs(props) do stamp[k] = v end
+    return stamp
+end
+
+--- Put the stored appearance on the entity, where clients can find it (Vehicles.appearanceStamp). Called when an
+--- entity is bound and whenever the appearance is written.
 ---@param vehicleId number
 ---@param entity number|nil   defaults to the vehicle's current entity
 ---@param def table|nil        defaults to the vehicle's record
@@ -1622,15 +1653,7 @@ function Vehicles.stampAppearance(vehicleId, entity, def)
     entity = entity or Vehicles.getEntity(vehicleId)
     if not entity or not DoesEntityExist(entity) then return end
 
-    local props = def.properties
-    if type(props) ~= 'table' or next(props) == nil then
-        -- Nothing stored. Clear rather than write an empty table: an absent key replicates
-        -- nothing, and a car with no stored appearance is a stock car that is already correct.
-        Sentinel.setEntityKey(entity, VEHICLE_APPEARANCE_KEY, nil)
-        return
-    end
-
-    Sentinel.setEntityKey(entity, VEHICLE_APPEARANCE_KEY, props)   -- whip's own write
+    Sentinel.setEntityKey(entity, VEHICLE_APPEARANCE_KEY, Vehicles.appearanceStamp(vehicleId, def))   -- whip's own write
 end
 
 --- Record that a client has put the stored appearance onto the entity now in the world. Takes no entity: the one
@@ -4611,6 +4634,18 @@ exports('CountVehicleKeys', function(vehicleId)
     return Vehicles.countKeys(vehicleId)
 end)
 
+--- Is a key that fits this car in its ignition now (Vehicles.hasKeyInIgnition)? Reading it can load the car's storage,
+--- so it waits. A car whip does not know: false, and why.
+---@param vehicleId number|WhipVehicleRef|nil
+---@return boolean inIgnition, string|nil err
+exports('IsVehicleKeyInIgnition', function(vehicleId)
+    local refErr
+    vehicleId, refErr = Vehicles.idFromRef(vehicleId)   -- a vehicleId or a vehicle reference
+    if not vehicleId then return false, refErr end
+    if not Vehicles.getDef(vehicleId) then return false, 'Vehicle not found' end
+    return Vehicles.hasKeyInIgnition(vehicleId) == true
+end)
+
 --- The pockets a person's keys are in: an online player's live ones, or an offline character's keys read from the
 --- database (their pockets are in memory only while they play; only the key items, read and never written).
 --- A table with `inventory`, as Vehicles.playerHasKey takes it, or nil and why.
@@ -4911,11 +4946,8 @@ Sentinel.watch({
         local vid = Vehicles.getTrackedVehicleIdForEntity(entity)
         if not vid then return nil end
         local def = Vehicles._records[vid]
-        local props = def and def.properties
-        -- The empty→nil rule from stampAppearance, reproduced exactly: no stored
-        -- appearance means the key is ABSENT, not an empty table.
-        if type(props) ~= 'table' or next(props) == nil then return nil end
-        return props
+        if not def then return nil end
+        return Vehicles.appearanceStamp(vid, def)   -- stampAppearance's own value
     end,
 })
 

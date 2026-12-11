@@ -1156,6 +1156,97 @@ CreateThread(function()
 end)
 
 -- ============================================
+-- Use rate — how fast a car uses a consumable stat
+-- ============================================
+--
+-- Any resource may ask that a car use a consumable stat faster or slower (a rich fuel map, a leaking tank, a frugal
+-- engine): SetVehicleStatUseRate(vehicle, 'fuel', 1.3). Every resource's ask for that car and stat is multiplied in,
+-- and what the driver's game reports burned is billed times the product. The reporter measures what it always did
+-- (whip_fuel never learns who asked); the clock cap below is on what it reports, so a client cannot move the rate.
+-- An ask is the asker's while it runs: it goes when it stops, with the car's record, and follows a claimed car.
+
+--- [vehicleId] = { [stat] = the product of every ask }; no entry is 1.
+local useRates = {}
+
+local function recomputeRate(vehicleId, name, reg)
+    local product, any = 1.0, false
+    for key, ask in pairs(reg.entries) do
+        if ask.vehicleId == vehicleId and ask.name == name and reg.owners[key] then
+            product, any = product * ask.multiplier, true
+        end
+    end
+    local byVeh = useRates[vehicleId]
+    if any then
+        if not byVeh then byVeh = {}; useRates[vehicleId] = byVeh end
+        byVeh[name] = product
+    elseif byVeh then
+        byVeh[name] = nil
+        if next(byVeh) == nil then useRates[vehicleId] = nil end
+    end
+end
+
+local rateReg
+rateReg = Registry.new('statUseRate', {
+    label    = 'stat use rate',
+    scoped   = true,   -- '<owner>:<vehicleId>:<stat>': each resource asks for itself
+    onAdd    = function(_, ask) recomputeRate(ask.vehicleId, ask.name, rateReg) end,
+    -- (the registry has taken the ask out before this: it is not counted)
+    onRemove = function(_, ask) recomputeRate(ask.vehicleId, ask.name, rateReg) end,
+})
+
+--- The rate a car uses a stat at: the product of every ask, 1 with none.
+---@param vehicleId number
+---@param name string
+---@return number
+function VehicleStats.useRate(vehicleId, name)
+    local byVeh = useRates[vehicleId]
+    return byVeh and byVeh[name] or 1.0
+end
+
+--- Ask for a car to use a consumable stat `multiplier` times as fast (1 = as it is; 0 to 10). Answers true, or false
+--- and why.
+---@param owner string  Registry.caller()
+---@param vehicleId number
+---@param name string
+---@param multiplier number
+function VehicleStats.setUseRate(owner, vehicleId, name, multiplier)
+    local config = type(name) == 'string' and VehicleStats._registry[name] or nil
+    if not config then return false, ('unknown vehicle stat "%s"'):format(tostring(name)) end
+    if not config.consume then return false, ('vehicle stat "%s" is not used up (no consume rule)'):format(name) end
+    if type(multiplier) ~= 'number' or multiplier ~= multiplier or multiplier < 0 or multiplier > 10 then
+        return false, 'a use rate is a number from 0 to 10'
+    end
+    if not Vehicles.getDef(vehicleId) then return false, 'Vehicle not found' end
+    return rateReg:add(owner, vehicleId .. ':' .. name, { vehicleId = vehicleId, name = name, multiplier = multiplier + 0.0 })
+end
+
+--- Take back the caller's ask (the car goes back to the rest of the asks, or 1). Answers true, or false and why.
+---@param owner string  Registry.caller()
+---@param vehicleId number
+---@param name string
+function VehicleStats.clearUseRate(owner, vehicleId, name)
+    if rateReg.entries[rateReg:keyOf(owner, vehicleId .. ':' .. tostring(name))] == nil then return true end
+    return rateReg:remove(owner, vehicleId .. ':' .. tostring(name))
+end
+
+--- Every ask on a car, dropped (its record went) or moved to another id (it was claimed).
+local function moveAsks(from, to)
+    local moving = {}
+    for key, ask in pairs(rateReg.entries) do
+        if ask.vehicleId == from then moving[#moving + 1] = { key = key, ask = ask, owner = rateReg.owners[key] } end
+    end
+    for _, m in ipairs(moving) do
+        rateReg:remove(m.owner, from .. ':' .. m.ask.name)
+        if to and m.owner then
+            rateReg:add(m.owner, to .. ':' .. m.ask.name, { vehicleId = to, name = m.ask.name, multiplier = m.ask.multiplier })
+        end
+    end
+end
+Vehicles.onLife('deleted', function(d) moveAsks(d.vehicleId, nil) end)
+Vehicles.onLife('released', function(d) moveAsks(d.vehicleId, nil) end)
+Vehicles.onLife('claimed', function(d) moveAsks(d.from, d.vehicleId) end)
+
+-- ============================================
 -- Consumption — one event, every consumable stat
 -- ============================================
 --
@@ -1282,7 +1373,8 @@ local function applyStatReport(source, vehicleId, name, total, now, occ)
 
     if take <= 0 then return end
 
-    applyBurn(vehicleId, name, take, config)
+    -- Billed at the car's use rate (SetVehicleStatUseRate): the cap above is on what the driver reports
+    applyBurn(vehicleId, name, take * VehicleStats.useRate(vehicleId, name), config)
 end
 
 --- One report per vehicle, carrying every stat that burned: SecureEvent's rate limiter buckets on
@@ -1766,6 +1858,31 @@ exports('AddVehicleStat', function(vehicleId, name, delta, changeSource)
     local unknown = unknownStatName(name)
     if unknown then return false, unknown end
     return VehicleStats.add(vehicleId, name, delta, changeSource)
+end)
+
+--- Ask for a car to use a consumable stat faster or slower (see "Use rate" above). The caller's own ask, multiplied
+--- with every other resource's; it goes when the caller stops.
+exports('SetVehicleStatUseRate', function(vehicleId, name, multiplier)
+    local owner = Registry.caller()   -- first, before anything can yield
+    local refErr
+    vehicleId, refErr = Vehicles.idFromRef(vehicleId)   -- a vehicleId or a vehicle reference
+    if not vehicleId then return false, refErr end
+    return VehicleStats.setUseRate(owner, vehicleId, name, multiplier)
+end)
+
+exports('ClearVehicleStatUseRate', function(vehicleId, name)
+    local owner = Registry.caller()   -- first, before anything can yield
+    local refErr
+    vehicleId, refErr = Vehicles.idFromRef(vehicleId)   -- a vehicleId or a vehicle reference
+    if not vehicleId then return false, refErr end
+    return VehicleStats.clearUseRate(owner, vehicleId, name)
+end)
+
+--- The rate a car uses a stat at now: every resource's ask multiplied, 1 with none.
+exports('GetVehicleStatUseRate', function(vehicleId, name)
+    vehicleId = Vehicles.idFromRef(vehicleId)   -- a vehicleId or a vehicle reference
+    if not vehicleId then return 1.0 end
+    return VehicleStats.useRate(vehicleId, name)
 end)
 
 --- Take a stat off ONE vehicle. See VehicleStats.clear for why this is not the same as setting it

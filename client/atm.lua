@@ -9,7 +9,7 @@
 --
 -- THIS FILE WRITES ALMOST NONE OF THAT. The scrolling, the stack, the focus, the key, the typing
 -- and the coloured reaction all belong to client/interact.lua; finding the machines and placing the
--- badge on them belong to client/prop_prompts.lua.
+-- badge on them belong to client/prop_finder.lua.
 -- What is here is the menu's shape and the round trip to the server. The pattern is lifted
 -- wholesale from client/garage_spots.lua, which does the same thing for cars — press E on a bay and
 -- the prompt becomes the list of what is parked in it.
@@ -29,7 +29,7 @@
 -- everything to the root through onBlur, as a garage bay folds up (leaving is the cancel); Back steps
 -- up one level without walking off.
 
--- The tracked machines live in client/prop_prompts.lua: PropPrompts.get(promptId) answers "is this
+-- The tracked machines live in client/prop_finder.lua: PropFinder.get(promptId) answers "is this
 -- machine still here".
 
 --- [promptId] = 'root' | 'accounts' | 'actions'
@@ -80,7 +80,7 @@ local requestAccounts, beginAmount, submitAmount
 --- five minutes later opening instantly on figures that had since moved.
 ---@param promptId string
 function goRoot(promptId)
-    if level[promptId] == 'root' or not PropPrompts.get(promptId) then return end
+    if level[promptId] == 'root' or not PropFinder.get(promptId) then return end
 
     level[promptId]    = 'root'
     accounts[promptId] = nil
@@ -243,7 +243,7 @@ function requestAccounts(promptId)
         -- while that was in flight. Swapping a list into a prompt they have left would leave it
         -- expanded with nobody looking at it — the same check garage_spots.lua makes on its own
         -- list, and for the same reason.
-        if level[promptId] ~= 'accounts' or not PropPrompts.get(promptId) then return end
+        if level[promptId] ~= 'accounts' or not PropFinder.get(promptId) then return end
 
         rows = rows or {}
         accounts[promptId] = rows
@@ -276,7 +276,7 @@ function submitAmount(promptId, row, kind, amount)
 
         -- Gone while the server was thinking. Nothing to say it to, and nothing that needs undoing
         -- — the money moved or it did not, and the account list is rebuilt from scratch next time.
-        if not PropPrompts.get(promptId) then return end
+        if not PropFinder.get(promptId) then return end
 
         if ok then
             -- The row is the SAME TABLE the balance label closes over, so writing the new figure
@@ -299,16 +299,16 @@ function submitAmount(promptId, row, kind, amount)
     end)
 end
 
--- Finding machines and placing the badge are client/prop_prompts.lua's. On stop, PropPrompts removes
+-- Finding machines and placing the badge are client/prop_finder.lua's. On stop, PropFinder removes
 -- every machine, and each removal comes back through onRemove below.
 
 -- ============================================
 -- The machines
 -- ============================================
 --
--- AT THE BOTTOM OF THE FILE, below every local the functions close over — see PropPrompts.define.
+-- AT THE BOTTOM OF THE FILE, below every local the functions close over — see PropFinder.define.
 
-PropPrompts.define({
+PropFinder.define({
     kind          = 'atm',
     faces         = 1,
     modelsKey     = 'AtmProps',
@@ -348,11 +348,11 @@ PropPrompts.define({
 -- Switching character must not leave the previous one's account snapshot behind: the balances and
 -- the permissions belong to a charId that is no longer the player.
 RegisterNetEvent('whip_core:client:playerLoaded', function()
-    PropPrompts.each('atm', function(rec) goRoot(rec.id) end)
+    PropFinder.each('atm', function(rec) goRoot(rec.id) end)
 end)
 
 -- An ATM setting changed in /whip → Settings: the machines are found again with it.
 for _, path in ipairs({ 'AtmProps', 'AtmVisibleRange', 'AtmActiveRange' }) do
-    Settings.onChange(path, function() PropPrompts.refresh('atm') end)
+    Settings.onChange(path, function() PropFinder.refresh('atm') end)
 end
-Settings.onChange('AtmBadgeOffset', function() PropPrompts.reposition('atm') end)
+Settings.onChange('AtmBadgeOffset', function() PropFinder.reposition('atm') end)

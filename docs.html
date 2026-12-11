@@ -5475,7 +5475,7 @@ local turbo = exports.whip_core:GetVehicleData(vehicleId, 'turbo')        -- any
 </table>
 <ul>
   <li><strong>A key belongs to the resource that wrote it.</strong> Anyone can read it; only the writer can change or clear it.</li>
-  <li><strong>It follows the car, not the entity</strong>, through garaging, despawning and restarts, and is deleted with the car.</li>
+  <li><strong>It follows the car, not the entity</strong>, through garaging, despawning and restarts, and into the owned car a <code>ClaimVehicle</code> makes of it (each key still yours). It is deleted with the car.</li>
   <li><strong>It isn't a database:</strong> 32 keys per resource per car, not indexed. To query it or keep history, build your own table.</li>
   <li><strong>Every player near the car can read it</strong>, so keep no secrets in it.</li>
 </ul>
@@ -5703,6 +5703,15 @@ if ok then exports.whip_core:GiveVehicleKey(source, vehicleId) end</code></pre>
   <div class="return-info"><strong>Returns: </strong><code>number</code>, or <code>false, reason</code> (no such vehicle, the database couldn't be read)</div>
 </div></div>
 
+<div class="export-card" data-search="isvehiclekeyinignition key ignition start engine empty car">
+<div class="export-header"><span class="export-name">IsVehicleKeyInIgnition(vehicleId)</span><span class="export-side side-server">SERVER</span></div>
+<div class="export-body">
+  <p>Whether a key that fits the car is in its ignition now: for starting a car nobody sits in, as a driver with that key could. A key for another car, or one from before <code>ChangeVehicleLocks</code>, doesn't count. It can read the car's storage, so it waits.</p>
+  <table class="param-table"><tr><th>Param</th><th>Type</th><th>Description</th></tr>
+  <tr><td>vehicleId</td><td>number|table</td><td>A <a href="#vehicle-references">vehicle reference</a></td></tr></table>
+  <div class="return-info"><strong>Returns: </strong><code>true</code> or <code>false</code>, or <code>false, 'Vehicle not found'</code></div>
+</div></div>
+
 <div class="export-card" data-search="removevehiclekey remove key vehicle confiscate impound">
 <div class="export-header"><span class="export-name">RemoveVehicleKey(who, vehicleId)</span><span class="export-side side-server">SERVER</span></div>
 <div class="export-body">
@@ -5829,7 +5838,7 @@ if not vehicleId then exports.whip_core:RefundPlayer(receipt) return false, why 
 <div class="export-card" data-search="claimvehicle setvehicleplate claim keep boost vin scratch own plate change">
 <div class="export-header"><span class="export-name">ClaimVehicle(vehicle, who, opts) · SetVehiclePlate(vehicle, plate)</span><span class="export-side side-server">SERVER</span></div>
 <div class="export-body">
-  <p><code>ClaimVehicle</code> makes a car <strong>nobody owns</strong> (temp or street) an owned one: the end of a boosting job. The new car (new id, new plate unless given) keeps the model, look, fuel, boot and glovebox, and takes the old one's place with the driver still in it. A failure changes nothing; a model the catalog doesn't know is refused. <code>SetVehiclePlate</code> changes any car's plate; old keys still fit.</p>
+  <p><code>ClaimVehicle</code> makes a car <strong>nobody owns</strong> (temp or street) an owned one: the end of a boosting job. The new car (new id, new plate unless given) keeps the model, look, fuel and other stats, vehicle data (a resource's tuning), boot and glovebox, and takes the old one's place with the driver still in it. A failure changes nothing; a model the catalog doesn't know is refused. <code>SetVehiclePlate</code> changes any car's plate; old keys still fit.</p>
   <table class="param-table"><tr><th>Param</th><th>Type</th><th>Description</th></tr>
   <tr><td>who</td><td>number|table</td><td>A <a href="#person-refs">person</a>: server id, or <code>{ charId = n }</code></td></tr>
   <tr><td>opts.plate</td><td>string?</td><td>Its new plate (8 characters at most, unused); default a new one</td></tr>
@@ -6277,6 +6286,33 @@ exports.whip_core:ClearVehicleHandlingLayer('tune')</code></pre>
   <div class="info-box tip"><strong>Set it on every client</strong>, like the swap: in a <code>WatchVehicleData</code> watcher for every car in view, cleared in <code>onLost</code>. The car you're in updates at once; your settings go when your resource stops.</div>
 </div></div>
 
+<div class="export-card" id="getvehiclerevrange" data-search="getvehiclerevrange rev range rpm dial limiter redline idle tachometer revs engine swap">
+<div class="export-header"><span class="export-name">GetVehicleRevRange(vehicle)</span><span class="export-side side-client">CLIENT</span></div>
+<div class="export-body">
+  <p>The rev range a vehicle's dial uses on this player's game, for turning GTA's revs into rpm. <code>GetVehicleCurrentRpm</code> runs 0.2 at <code>idle</code> to 1.0 at <code>max</code>, the limiter. It follows the engine, a swap named with <code>SetVehicleRevRange</code> included, and is the same with the dial hidden or switched off.</p>
+  <table class="param-table"><tr><th>Param</th><th>Type</th><th>Description</th></tr>
+  <tr><td>vehicle</td><td>table|number</td><td>A <a href="#vehicle-references">vehicle reference</a></td></tr></table>
+  <div class="return-info"><strong>Returns: </strong><code>table|false, string|nil</code>: <code>{ max, redline, idle }</code> in thousands of rpm, <code>redline</code> being where the red zone starts; why not is no such vehicle</div>
+<pre><code class="lang-lua">local range = exports.whip_core:GetVehicleRevRange({ entity = veh })
+if range then
+    local share = math.min(1.0, math.max(0.0, (GetVehicleCurrentRpm(veh) - 0.2) / 0.79))
+    local rpm = (range.idle + share * (range.max - range.idle)) * 1000
+end</code></pre>
+</div></div>
+
+<div class="export-card" id="getenginerevrange" data-search="getenginerevrange engine rev range rpm limiter redline idle model swap list">
+<div class="export-header"><span class="export-name">GetEngineRevRange(engine)</span><span class="export-side side-client">CLIENT</span></div>
+<div class="export-body">
+  <p>The rev range an engine runs to, by its model alone: what <code>GetVehicleRevRange</code> answers for a vehicle carrying that engine, with no vehicle needed. For a list of engines to choose from, or a swap not fitted yet.</p>
+  <table class="param-table"><tr><th>Param</th><th>Type</th><th>Description</th></tr>
+  <tr><td>engine</td><td>string</td><td>A vehicle model's spawn name</td></tr></table>
+  <div class="return-info"><strong>Returns: </strong><code>table|false, string|nil</code>: <code>{ max, redline, idle }</code> in thousands of rpm; why not is not a vehicle model</div>
+<pre><code class="lang-lua">local range = exports.whip_core:GetEngineRevRange('formula')
+if range then
+    local limiterRpm = range.max * 1000
+end</code></pre>
+</div></div>
+
 <div class="export-card" id="isvehicleelectric" data-search="isvehicleelectric electric engine motor ev battery fuel">
 <div class="export-header"><span class="export-name">IsVehicleElectric(vehicle)</span><span class="export-side side-client">CLIENT</span></div>
 <div class="export-body">
@@ -6389,6 +6425,18 @@ exports.whip_core:AddVehicleStat(vehicleId, 'nos', -10, 'mynos:boost')</code></p
   <tr><td>name</td><td>string</td><td>Registered stat name</td></tr></table>
   <div class="return-info"><strong>Returns: </strong><code>boolean, string|nil</code>: <code>true</code> includes already absent; <code>false</code> with the reason (no such vehicle, a bad name)</div>
   <div class="info-box warn"><strong>Setting it to zero isn't the same.</strong> Zero leaves the stat on the car (a bottle fitted and empty); this is the only call that removes it.</div>
+</div></div>
+
+<div class="export-card" data-search="setvehiclestatuserate clearvehiclestatuserate getvehiclestatuserate use rate consumption burn faster slower fuel economy multiplier tune">
+<div class="export-header"><span class="export-name">SetVehicleStatUseRate(vehicleId, name, multiplier) · ClearVehicleStatUseRate(vehicleId, name) · GetVehicleStatUseRate(vehicleId, name)</span><span class="export-side side-server">SERVER</span></div>
+<div class="export-body">
+  <p>Make a car use a <a href="#vehicle-stats">consumable stat</a> faster or slower: a rich fuel map, a leaking tank, a frugal engine. What the driver's game reports burned is billed times the rate, so the resource that measures the burn (whip_fuel) needs no change and never learns who asked. Every resource's ask is multiplied in.</p>
+  <table class="param-table"><tr><th>Param</th><th>Type</th><th>Description</th></tr>
+  <tr><td>vehicleId</td><td>number|table</td><td>A <a href="#vehicle-references">vehicle reference</a></td></tr>
+  <tr><td>name</td><td>string</td><td>A stat registered with <code>consume</code> (<code>'fuel'</code>)</td></tr>
+  <tr><td>multiplier</td><td>number</td><td>0 to 10: 1.3 burns 30% more, 0.8 a fifth less</td></tr></table>
+  <div class="return-info"><strong>Returns: </strong>Set and Clear: <code>true</code>, or <code>false, reason</code> (not a consumable stat, out of range, no such car). Get: the rate now, 1 with no asks</div>
+  <div class="info-box tip"><strong>The ask is yours, and not saved.</strong> It goes when your resource stops or the car's record does, and follows a car <code>ClaimVehicle</code> makes of it. Keep what decides it on the car (<code>SetVehicleData</code>) and ask again from that when your resource starts: <code>OnVehicleDataChanged(key, cb, id, { now = true })</code>.</div>
 </div></div>
 
 <div class="export-card" data-search="purgevehiclestat purge stat every vehicle retire delete permanently">
@@ -8418,7 +8466,7 @@ end)</code></pre>
 <tr><td><code>{ coords = vector3, heading? }</code></td><td>A prompt at a point. With <code>heading</code> it stands like a sign (not drawn from behind); without, it faces you. <code>follow = function() return x, y, z, heading end</code> moves it</td></tr>
 <tr><td><code>{ entity = handle, offset?, bone?, heading?, visualOffset?, radius? }</code></td><td>On a local entity. <strong>Removed</strong> a few seconds after the entity goes (see <code>onGone</code>). <code>offset</code> is in the entity's own frame. <code>heading</code> stands it like a sign at that turn from the entity's facing, turning as it turns (<code>180</code>: on its back); without one it faces the player. For anything networked use <code>netId</code></td></tr>
 <tr><td><code>{ netId = n, offset?, bone?, heading?, visualOffset?, radius? }</code></td><td>On a networked NPC or car, shown whenever it's streamed in, whatever its handle; nothing to re-add. The id can come from the server before it streams in</td></tr>
-<tr><td><code>{ model = 'prop_vend_soda_01', offset?, heading?, visualOffset?, radius?, faces?, perModel? }</code></td><td>On <strong>every prop of that model</strong> nearby (or a list of models), offered on the nearest, never from a car. <code>offset</code>: <code>x</code> across, <code>y</code> out of its face, <code>z</code> up. <code>heading</code> stands it like a sign at that turn from the prop's facing (try 0, 90, 180). <code>faces = 2</code> for two-sided props. <code>perModel = { ['prop_x'] = { offset, heading, visualOffset, radius } }</code> overrides one model</td></tr>
+<tr><td><code>{ model = 'prop_vend_soda_01', offset?, heading?, visualOffset?, radius?, faces?, perModel? }</code></td><td>On <strong>every prop of that model</strong> nearby (or a list of models): each one close by has its own prompt, so a row of them shows a prompt on each as it comes into sight. Never from a car. <code>offset</code>: <code>x</code> across, <code>y</code> out of its face, <code>z</code> up. <code>heading</code> stands it like a sign at that turn from the prop's facing (try 0, 90, 180). <code>faces = 2</code> for two-sided props. <code>perModel = { ['prop_x'] = { offset, heading, visualOffset, radius } }</code> overrides one model</td></tr>
 <tr><td><code>{ vehiclePart = 'hood' }</code></td><td>A choice on a car part: <code>'hood'</code> (shown only while open; engine work goes here), <code>'trunk'</code>, <code>'door_dside_f'</code>, <code>'door_pside_f'</code>, <code>'door_dside_r'</code>, <code>'door_pside_r'</code>, or the Get On / Board prompt of a <code>'bike'</code>, <code>'bicycle'</code> or <code>'boat'</code></td></tr>
 <tr><td><code>{ radial = true }</code></td><td>An F1 wheel entry with its <code>icon</code> and <code>label</code>, sorted by label. Aimed with mouse or stick, then click or A</td></tr>
 <tr><td><code>{ aimBox = 'vehicle' | 'object' | 'ped' | 'world', aimModels?, offset?, heading?, visualOffset?, radius? }</code></td><td><strong>Where the player looks</strong> on the car, prop or person (or a list of kinds) within <code>reach</code>, on its bounding box (or body, for a helicopter's rotor span); a wall in front hides it. <a href="#interactions-offset">An offset</a> moves the prompt on the entity. Set a radius to aim at the offset point independently. <code>'world'</code> is the map itself: <code>ctx.entity</code> is <code>nil</code>, <code>ctx.world</code> <code>true</code>, <code>ctx.normal</code> the surface's facing, and a car or prop in front wins. <code>aimModels = { 'prop_dumpster_01a', … }</code> (names or hashes): offered only on those models, checked before your <code>canInteract</code> is asked</td></tr>
@@ -8503,7 +8551,7 @@ end)</code></pre>
     { id = 'wash', label = 'Wash', onSelect = function() TriggerServerEvent('mech:wash') end },
 }</code></pre>
 <p>A menu whose options depend on the player (the cars they own, the orders waiting for them) is <strong>filled when it opens</strong>: give <code>options</code> a function returning the list. It's called each time the menu opens, with the same <code>ctx</code> as <code>onSelect</code>, in a thread of its own, so it can wait for a server callback. The prompt shows "One moment…" until it returns and "Nothing here" for an empty list. What it returns is read like any options, menus of either kind included. Going Back to a filled menu shows the list it had, without asking again.</p>
-<p>An option with <code>stay = true</code> keeps the prompt on its menu after <code>onSelect</code>, instead of folding back to the top, and a filled menu is filled again once <code>onSelect</code> has finished. Use it for something a player may press twice, or that changes what the menu shows.</p>
+<p>An option with <code>stay = true</code> keeps the prompt on its menu after <code>onSelect</code>, on that option, instead of folding back to the top, and a filled menu is filled again once <code>onSelect</code> has finished. Use it for something a player may press twice, or that changes what the menu shows. Its <code>onSelect</code> can type a value into the prompt with <code>ctx.beginInput</code>: the menu is left as it is while it is typed into.</p>
 <pre><code class="lang-lua">{ id = 'orders', label = 'My orders', options = function(ctx)
     local orders = exports.whip_core:Callback('mycafe:myOrders') or {}
     local list = {}
@@ -13261,7 +13309,7 @@ end)</code></pre>
   // ---- WAITS: the exports that can wait (on the database, on the player), each card's badge. The same list as
   // the ---@async marks in types/server.lua and types/client.lua. `node dev/waits.js --write` writes this line and
   // lib/satellite.lua's from the code; `--check` keeps all three the same ----
-  var WAITS = {"server":["AddCatalogItem","AddItem","AdoptVehicle","BankDeposit","BankSystemDeposit","BankSystemTransfer","BankSystemWithdraw","BankTransfer","BankWithdraw","CanGrantBankAccess","CanHirePlayer","CanUseBankAccount","ChangeVehicleLocks","ChargePlayer","ClaimVehicle","ClearAllVehicleData","ClearVehicleData","CloseBankAccount","ClosePanel","ClosePlayerInventory","CloseStore","CommitWithAction","CountVehicleKeys","CreateBankAccount","CreateContainer","CreateDoor","CreateGarage","CreateGroundItem","CreateJobRole","CreateOwnedVehicle","CreateShop","DeleteContainer","DeleteDoor","DeleteGarage","DeleteGroundItem","DeleteJob","DeleteJobRole","DeleteShop","DeleteZone","DespawnVehicle","EnsureContainer","EnsureDoor","EnsureDoors","EnsureJob","EnsureShop","EnsureTable","EnsureZone","FlushActivityLog","GetBalance","GetBankAccessList","GetBankAccount","GetBankTransactions","GetCharacterBankAccounts","GetCharacterInfo","GetCharacterNames","GetDefaultBankAccount","GetItemAt","GetJobBankAccounts","GetPermissionHolders","GetPlayerMetadata","GetPlayerVehicleKeys","GetScenarioStats","GetShopPrices","GetShopStock","GiveOnLogin","GivePropertyKey","GiveVehicleKey","GrantBankAccess","GrantPermission","HasVehicleKey","HirePlayer","HoldDoor","HoldMoney","IsCharacterDeleted","LinkDoors","LogActivity","LoreSay","OpenPlayerInventory","OpenShop","OpenStore","PayAsLore","PayPlayer","Progress","RefundPlayer","RegisterPropertyPack","RegisterProps","RegisterVehicles","RemoveCatalogItem","RemoveItem","RemovePropertyKey","RemoveVehicleKey","RenameCharacter","RequestScreenshot","RevokeBankAccess","RevokePermission","SavePlayer","SetBankAccountFrozen","SetHeldItem","SetItemMetadata","SetPlayerMetadata","SetPropertyOwner","SetPropertyTheme","SetShopItemPrice","SetShopLayout","SetVehicleAppearance","SetVehicleCustody","SetVehicleData","SetVehicleGarage","SetVehicleLocked","SetVehiclePlate","SettleMoneyHold","SkillCheck","SpawnTempVehicle","SpawnVehicle","StoreCount","StoreGive","StoreMove","StoreRead","StoreTake","SwitchScenario","TestDirectorCard","TestDirectorScenario","ThrowGroundItem","TransferVehicle","UnlinkDoors","UpdateContainer","UpdateDoor","UpdateGarage","UpdateJob","UpdateJobRole","UpdateShop"],"client":["Alert","Callback","ClockOff","ClockOn","Confirm","EditAppearance","EnterCharacter","FreeHands","GetPlayerFullName","Input","LoadAnimDict","LoadAnimSet","LoadModel","LoadPtfxAsset","LoadTextureDict","OpenKeyboard","OrbitCamera","PlaceObject","PlacePoint","PlayCameraPath","PlayCameraSequence","PressScreen","Progress","ReadScreen","ResolveVehicle","SkillCheck","TakeScreenshot","TakeVehicleControl"]};
+  var WAITS = {"server":["AddCatalogItem","AddItem","AdoptVehicle","BankDeposit","BankSystemDeposit","BankSystemTransfer","BankSystemWithdraw","BankTransfer","BankWithdraw","CanGrantBankAccess","CanHirePlayer","CanUseBankAccount","ChangeVehicleLocks","ChargePlayer","ClaimVehicle","ClearAllVehicleData","ClearVehicleData","CloseBankAccount","ClosePanel","ClosePlayerInventory","CloseStore","CommitWithAction","CountVehicleKeys","CreateBankAccount","CreateContainer","CreateDoor","CreateGarage","CreateGroundItem","CreateJobRole","CreateOwnedVehicle","CreateShop","DeleteContainer","DeleteDoor","DeleteGarage","DeleteGroundItem","DeleteJob","DeleteJobRole","DeleteShop","DeleteZone","DespawnVehicle","EnsureContainer","EnsureDoor","EnsureDoors","EnsureJob","EnsureShop","EnsureTable","EnsureZone","FlushActivityLog","GetBalance","GetBankAccessList","GetBankAccount","GetBankTransactions","GetCharacterBankAccounts","GetCharacterInfo","GetCharacterNames","GetDefaultBankAccount","GetItemAt","GetJobBankAccounts","GetPermissionHolders","GetPlayerMetadata","GetPlayerVehicleKeys","GetScenarioStats","GetShopPrices","GetShopStock","GiveOnLogin","GivePropertyKey","GiveVehicleKey","GrantBankAccess","GrantPermission","HasVehicleKey","HirePlayer","HoldDoor","HoldMoney","IsCharacterDeleted","IsVehicleKeyInIgnition","LinkDoors","LogActivity","LoreSay","OpenPlayerInventory","OpenShop","OpenStore","PayAsLore","PayPlayer","Progress","RefundPlayer","RegisterPropertyPack","RegisterProps","RegisterVehicles","RemoveCatalogItem","RemoveItem","RemovePropertyKey","RemoveVehicleKey","RenameCharacter","RequestScreenshot","RevokeBankAccess","RevokePermission","SavePlayer","SetBankAccountFrozen","SetHeldItem","SetItemMetadata","SetPlayerMetadata","SetPropertyOwner","SetPropertyTheme","SetShopItemPrice","SetShopLayout","SetVehicleAppearance","SetVehicleCustody","SetVehicleData","SetVehicleGarage","SetVehicleLocked","SetVehiclePlate","SettleMoneyHold","SkillCheck","SpawnTempVehicle","SpawnVehicle","StoreCount","StoreGive","StoreMove","StoreRead","StoreTake","SwitchScenario","TestDirectorCard","TestDirectorScenario","ThrowGroundItem","TransferVehicle","UnlinkDoors","UpdateContainer","UpdateDoor","UpdateGarage","UpdateJob","UpdateJobRole","UpdateShop"],"client":["Alert","Callback","ClockOff","ClockOn","Confirm","EditAppearance","EnterCharacter","FreeHands","GetPlayerFullName","Input","LoadAnimDict","LoadAnimSet","LoadModel","LoadPtfxAsset","LoadTextureDict","OpenKeyboard","OrbitCamera","PlaceObject","PlacePoint","PlayCameraPath","PlayCameraSequence","PressScreen","Progress","ReadScreen","ResolveVehicle","SkillCheck","TakeScreenshot","TakeVehicleControl"]};
   (function () {
     var waits = { server: {}, client: {} };
     ['server', 'client'].forEach(function (side) { WAITS[side].forEach(function (n) { waits[side][n] = true; }); });

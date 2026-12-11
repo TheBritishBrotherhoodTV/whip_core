@@ -136,33 +136,41 @@ local function isElectric(hash)
     return e
 end
 
---- A vehicle's rev range: dial top in thousands of rpm, where the red zone starts, and the idle.
+--- An engine's rev range: dial top in thousands of rpm, where the red zone starts, and the idle.
 --- GetVehicleCurrentRpm runs 0.2 at idle to 1.0 at the limiter for every engine, so the range comes from the
---- engine (its own, or the one SetVehicleRevRange says it carries), first match wins:
+--- engine's model and its kind, first match wins:
 ---   1. config.lua's rpmByModel for the engine's model;
 ---   2. rpmElectric, for an electric engine;
 ---   3. config.lua's rpmByClass, then the measured class top, then rpmMax.
 --- Idle: 0 for an electric; else config.lua's idleRpm, or the measured idle with idleMeasured; else ~11%.
---- A resource can also give a range outright ({ max, idle }).
----@param veh number
+---@param engine number  the engine's model hash
+---@param class integer  its kind (GetVehicleClass's numbers)
 ---@return number maxRpm  thousands, 2..20 (the dial's range)
 ---@return number redline thousands
 ---@return number idle    thousands: where GTA's 0.2 lands on the dial
-local function revRange(veh)
-    local set = _revSet[veh]
+local function engineRange(engine, class)
     local chosenIdle = not IDLE_MEASURED and IDLE_RPM or nil
-    if set and set.max then
-        local max = math.max(2.0, math.min(20.0, set.max))
-        return max, max * REDLINE, math.min(set.idle or chosenIdle or max * IDLE_SHARE, max * 0.5)
-    end
-    local engine = set and set.engine or GetEntityModel(veh)
-    local class = CLASS_NAMES[set and set.class or GetVehicleClass(veh)]
+    local kind = CLASS_NAMES[class]
     local electric = isElectric(engine)
     local max = RPM_BY_MODEL[engine] or (electric and RPM_ELECTRIC)
-        or tonumber(RPM_BY_CLASS[class]) or MEASURED_CLASS[class] or RPM_MAX
+        or tonumber(RPM_BY_CLASS[kind]) or MEASURED_CLASS[kind] or RPM_MAX
     max = math.max(2.0, math.min(20.0, max))
     local idle = electric and 0 or chosenIdle or (MEASURED[engine] and MEASURED[engine][1]) or max * IDLE_SHARE
     return max, max * REDLINE, math.min(idle, max * 0.5)
+end
+
+--- A vehicle's rev range (engineRange's): its own engine's, the one SetVehicleRevRange says it carries, or a range a
+--- resource gave outright ({ max, idle }).
+---@param veh number
+---@return number maxRpm, number redline, number idle
+local function revRange(veh)
+    local set = _revSet[veh]
+    if set and set.max then
+        local chosenIdle = not IDLE_MEASURED and IDLE_RPM or nil
+        local max = math.max(2.0, math.min(20.0, set.max))
+        return max, max * REDLINE, math.min(set.idle or chosenIdle or max * IDLE_SHARE, max * 0.5)
+    end
+    return engineRange(set and set.engine or GetEntityModel(veh), set and set.class or GetVehicleClass(veh))
 end
 
 -- Cadence
@@ -377,6 +385,36 @@ exports('SetVehicleRevRange', function(vehicle, engine)
     local ok, why = revReg:add(owner, entity, entry)
     if not ok then return false, why --[[@as string]] end   -- a refusal's reason
     return true
+end)
+
+--- A vehicle's rev range as its dial has it on this client, in thousands of rpm: GTA's own revs
+--- (GetVehicleCurrentRpm) run 0.2 at `idle` to 1.0 at `max`, the limiter, and `redline` is where the red zone
+--- starts. It goes by the engine (its own, or the one SetVehicleRevRange says it carries) and is worked out, not
+--- read off the page: the same with the dial hidden or switched off.
+---@param vehicle number|WhipVehicleRef
+---@return { max: number, redline: number, idle: number }|false range
+---@return string|nil why
+exports('GetVehicleRevRange', function(vehicle)
+    local entity = Vehicles.refEntity(vehicle)
+    if type(entity) ~= 'number' or entity == 0 or not DoesEntityExist(entity) or GetEntityType(entity) ~= 2 then
+        return false, 'no such vehicle'
+    end
+    local max, redline, idle = revRange(entity)
+    return { max = max, redline = redline, idle = idle }
+end)
+
+--- The rev range an engine runs to, by its model alone, in thousands of rpm: what GetVehicleRevRange answers for a
+--- vehicle carrying it, with no vehicle needed (a list of engines to choose from, a swap not fitted yet).
+---@param engine string  a vehicle model's spawn name
+---@return { max: number, redline: number, idle: number }|false range
+---@return string|nil why
+exports('GetEngineRevRange', function(engine)
+    local hash = type(engine) == 'string' and engine ~= '' and #engine <= 40 and GetHashKey(engine) or nil
+    if not hash or not IsModelInCdimage(hash) or not IsModelAVehicle(hash) then
+        return false, ('"%s" is not a vehicle model'):format(tostring(engine))
+    end
+    local max, redline, idle = engineRange(hash, GetVehicleClassFromName(hash))
+    return { max = max, redline = redline, idle = idle }
 end)
 
 --- Is this vehicle's engine electric (its own, or the one SetVehicleRevRange says it carries)? False for a

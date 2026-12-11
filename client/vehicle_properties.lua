@@ -193,6 +193,14 @@ function SetVehicleProperties(vehicle, props)
 
     SetVehicleModKit(vehicle, 0)
 
+    -- No body colour of its own: one of the model's colour sets (body, pearl, wheels, and trim and dials where the
+    -- model has them), set `colourSet` of its count, so every game picks the same one (Vehicles.appearanceStamp).
+    if props.colourSet ~= nil and props.color1 == nil and props.color2 == nil then
+        local sets = GetNumberOfVehicleColours(vehicle)
+        local n = math.tointeger(tonumber(props.colourSet))
+        if n and sets and sets > 0 then SetVehicleColourCombination(vehicle, math.abs(n) % sets) end
+    end
+
     -- Colors. Each native sets a pair: a half the props leave out keeps what the car has. (Filled with 0 it was
     -- black: a primary saved alone blacked the secondary, and a wheel colour saved with no pearl was never put on.)
     if props.color1 ~= nil or props.color2 ~= nil then
