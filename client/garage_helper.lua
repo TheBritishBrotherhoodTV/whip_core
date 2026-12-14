@@ -58,6 +58,19 @@ local ICON_SCALE = 0.5
 -- Lifted over the bay by a centimetre, so the two flat quads never fight for the same depth.
 local ICON_LIFT = 0.01
 
+-- ShowGroundBay's icons, as drawBay's `sym` takes them: each one's approaching and parked cells.
+local ICONS = {
+    garage = { txd = TXD, tex = TEX, approach = { BAY_U1, 0.0, 1.0, 0.125 }, parked = { BAY_U1, 0.125, 1.0, 0.25 } },
+    wrench = { txd = TXD, tex = TEX, approach = { BAY_U1, 0.25, 1.0, 0.375 }, parked = { BAY_U1, 0.375, 1.0, 0.5 } },
+}
+
+--- A resource's bays (ShowGroundBay): ['<owner>:<id>'] = { x, y, z, heading, icon, radius }. Swept with their owner.
+local groundBays = {}
+local bayReg = Registry.new('groundBay', { label = 'ground bay', store = groundBays, scoped = true })
+
+-- How far below its point a resource's bay looks for the ground (a point from Here is about a metre up).
+local GROUND_BELOW = 2.0
+
 --- [spotId] = { x, y, z, heading, alpha, target, parked }
 ---
 --- Its own copy of the bay, not a reference into GetGarageSpotDefs() (a bay deleted mid-fade).
@@ -171,6 +184,38 @@ local function bayRule(spotId, s, inSpotId, onFoot)
     return false, 'occupied by another vehicle', taken
 end
 
+--- The ground under a resource's bay, or nil while there is none to find (its collision not loaded yet).
+---@return number|nil z
+local function groundUnder(b)
+    local found, gz = GetGroundZFor_3dCoord(b.x, b.y, b.z + 0.5, false)
+    if found and gz <= b.z + 0.5 and gz >= b.z - GROUND_BELOW then return gz end
+    return nil
+end
+
+--- A resource's bays near enough to show (ShowGroundBay): the same look and ranges as a garage's, for any car the
+--- player drives, lit once the car is in it (within its radius) and straight.
+local function sweepGroundBays(c, veh, vpos, vheading, rangeSq)
+    local tol = c.alignDeg or 25.0
+    for key, b in pairs(groundBays) do
+        local dx, dy, dz = b.x - vpos.x, b.y - vpos.y, b.z - vpos.z
+        if (dx * dx + dy * dy + dz * dz) <= rangeSq then
+            local liveKey = 'bay|' .. key
+            local e = live[liveKey]
+            if not e then
+                e = { alpha = 0.0 }
+                live[liveKey] = e
+            end
+            -- The ground found once, when the bay is near (its collision is loaded by then), and again if it changed.
+            if e.of ~= b then e.of, e.groundZ = b, nil end
+            if not e.groundZ then e.groundZ = groundUnder(b) end
+            e.x, e.y, e.z, e.heading, e.sym = b.x, b.y, e.groundZ or b.z, b.heading, ICONS[b.icon]
+            e.target = 1.0
+            e.parked = veh ~= nil and (dx * dx + dy * dy) <= b.radius * b.radius
+                and GarageHelperAligned(vheading, b.heading, tol)
+        end
+    end
+end
+
 --- Rebuild the set of bays that should be on screen, and what each should look like.
 local function sweep()
     local c = cfg()
@@ -179,32 +224,30 @@ local function sweep()
     -- back on; whatever is left fades out on its own.
     for _, e in pairs(live) do e.target = 0.0 end
 
-    if not c.enabled then return end
-
     -- The bay tool owns the screen while it is up (or a bay draws twice, saved and being moved).
     -- Everything already up fades out: the targets were zeroed before this check.
     if GetGameTimer() - editorDrawAt < 500 then return end
-
-    -- All three checked (client/garage_spots.lua), so a file that failed to load is a quiet return.
-    if not (GetGarageSpotDefs and GarageSpotOccupancy and GarageSpotForVehicle) then return end
 
     local veh = drivenVehicle()
     -- On foot too, closer: the bays of garages this player may use, within
     -- onFootRange of them, in the approaching look (no car is in one). Not for a passenger, or a
     -- player getting in or out: only someone standing on their own feet. 0 turns it off.
-    local onFoot = false
-    if veh then
-        if not vehicleQualifies(veh) then return end
-    else
-        if (c.onFootRange or 0) <= 0 or IsPedInAnyVehicle(PlayerPedId(), true) then return end
-        onFoot = true
-    end
+    local onFoot = veh == nil
+    if onFoot and ((c.onFootRange or 0) <= 0 or IsPedInAnyVehicle(PlayerPedId(), true)) then return end
 
     -- On foot, measure from the player instead of a car they are not in.
     local vpos = veh and GetEntityCoords(veh) or GetEntityCoords(PlayerPedId())
     local vheading = veh and GetEntityHeading(veh) or GetEntityHeading(PlayerPedId())
     local range = onFoot and c.onFootRange or (c.showRange or 30.0)
     local rangeSq = range * range
+
+    -- A resource's bays: for any car, whatever the garages' own switches say.
+    if next(groundBays) then sweepGroundBays(c, veh, vpos, vheading, rangeSq) end
+
+    if not c.enabled then return end
+    -- All three checked (client/garage_spots.lua), so a file that failed to load is a quiet return.
+    if not (GetGarageSpotDefs and GarageSpotOccupancy and GarageSpotForVehicle) then return end
+    if veh and not vehicleQualifies(veh) then return end
 
     -- Which bay this car is actually sitting in, asked ONCE for the car rather than per bay.
     -- GarageSpotForVehicle uses Config.GarageSpotRadius, so "parked" means what it means to Store.
@@ -335,7 +378,7 @@ local function drawFrame()
         else
             if page:ensure() then
                 drawBay(e.x, e.y, e.z + zOff, e.heading, w, h, e.parked,
-                    math.floor(e.alpha * 255.0), 255, 255, 255, camX, camY)
+                    math.floor(e.alpha * 255.0), 255, 255, 255, camX, camY, e.sym)
 
                 drew = true
             end
@@ -383,6 +426,47 @@ function GarageBayDrawAt(x, y, z, heading, alpha, parked, sym, tint)
         parked, math.floor((alpha or 1.0) * 255.0), r, g, b, cam.x, cam.y, sym)
     return true
 end
+
+-- ============================================
+-- A resource's bay: ShowGroundBay, HideGroundBay
+-- ============================================
+
+--- Put `owner`'s bay `id` on the ground, or move it: shown as a garage's is, to whoever drives near it.
+---@param owner string
+---@param id string
+---@param opts table  { coords, heading?, icon? ('garage' | 'wrench'), radius? }
+---@return boolean ok
+---@return string|nil why
+local function showBay(owner, id, opts)
+    if type(id) ~= 'string' or id == '' or #id > 64 then return false, 'id: a name for the bay, up to 64 letters' end
+    if type(opts) ~= 'table' then return false, 'opts: { coords, heading, icon, radius }' end
+    local c = opts.coords
+    local tc = type(c)
+    local NO_COORDS = 'coords: where the bay is, a vector3'
+    if tc ~= 'vector3' and tc ~= 'vector4' and tc ~= 'table' then return false, NO_COORDS end
+    local x, y, z = tonumber(c.x), tonumber(c.y), tonumber(c.z)
+    if not (x and y and z) then return false, NO_COORDS end
+    local heading = tonumber(opts.heading)
+    if not heading and tc ~= 'vector3' then heading = tonumber(c.w) end
+    local icon = opts.icon == nil and 'garage' or opts.icon
+    if not ICONS[icon] then return false, 'icon: garage or wrench' end
+    local radius = opts.radius == nil and (Config.GarageSpotRadius or 3.5) or tonumber(opts.radius)
+    if not radius or radius < 0.5 or radius > 10.0 then return false, 'radius: 0.5 to 10 metres' end
+    local ok, why = bayReg:add(owner, id, { x = x + 0.0, y = y + 0.0, z = z + 0.0, heading = (heading or 0.0) % 360.0,
+                                            icon = icon, radius = radius + 0.0 })
+    if not ok then return false, tostring(why) end
+    return true
+end
+
+--- Take `owner`'s bay `id` off the ground. One not shown is already gone.
+local function hideBay(owner, id)
+    if type(id) ~= 'string' or id == '' then return false, 'id: a name for the bay' end
+    if groundBays[bayReg:keyOf(owner, id)] == nil then return true end
+    return bayReg:remove(owner, id)
+end
+
+exports('ShowGroundBay', function(id, opts) return showBay(Registry.caller(), id, opts) end)
+exports('HideGroundBay', function(id) return hideBay(Registry.caller(), id) end)
 
 -- ============================================
 -- Threads

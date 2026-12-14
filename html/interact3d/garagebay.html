@@ -18,20 +18,22 @@
    and a car in it is the house's CHOSEN CARD: the blue wash inside a white ring
    that the creator and the inventory use for "this one".
 
-   FOUR CELLS, ONE BROWSER. A 384x1024 page: the bay down the left, its icon in
+   SIX CELLS, ONE BROWSER. A 384x1024 page: the bay down the left, its icons in
    the strip on the right.
 
-       x 0-256,   v 0.00 - 0.50    BAY APPROACHING   glass slab, the ring drawing itself on
-       x 0-256,   v 0.50 - 1.00    BAY PARKED        the chosen card: blue wash, white ring
-       x 256-384, v 0.000 - 0.125  ICON APPROACHING  the dark disc, the icon in white
-       x 256-384, v 0.125 - 0.250  ICON PARKED       the disc lit white, the icon cut out
+       x 0-256,   v 0.00 - 0.50    BAY APPROACHING     glass slab, the ring drawing itself on
+       x 0-256,   v 0.50 - 1.00    BAY PARKED          the chosen card: blue wash, white ring
+       x 256-384, v 0.000 - 0.125  GARAGE APPROACHING  the dark disc, the icon in white
+       x 256-384, v 0.125 - 0.250  GARAGE PARKED       the disc lit white, the icon cut out
+       x 256-384, v 0.250 - 0.375  WRENCH APPROACHING  as the garage's, a resource's bay (ShowGroundBay)
+       x 256-384, v 0.375 - 0.500  WRENCH PARKED
 
    All of them render continuously and Lua chooses by sampling a different band.
    That is the badge atlas's trick and it is here for the same reason: a state
    change must not cost a message, a repaint, or a second browser. There is
    exactly ONE DUI for this feature however many bays are on screen — which is
    also why every bay in a garage draws on in step with the others. The cell
-   positions are mirrored in client/garage_helper.lua (BAY_U1, ROW_*, ICON_*).
+   positions are mirrored in client/garage_helper.lua (BAY_U1, ROW_*, ICON_*, ICONS).
 
    THE ICON IS ITS OWN QUAD, flat on the floor and turned to face you. Lua lays it over the
    bay's centre and turns it every frame so its top points away from the camera:
@@ -92,6 +94,8 @@ html, body {
 
 .icon.approaching { top: 0; }
 .icon.parked      { top: 128px; }
+.icon.wrench.approaching { top: 256px; }
+.icon.wrench.parked      { top: 384px; }
 
 .cell svg { display: block; width: 256px; height: 512px; }
 .icon svg { display: block; width: 128px; height: 128px; }
@@ -181,6 +185,11 @@ html, body {
 }
 
 .glyph-on { fill: #0a0c12; }
+
+/* THE WRENCH: glyphs.js's `devtools` spanner, the head solid and the handle a stroke, so
+   it takes the stroke too. */
+.tool    { fill: #ffffff; fill-opacity: 0.93; stroke: #ffffff; stroke-opacity: 0.93; }
+.tool-on { fill: #0a0c12; stroke: #0a0c12; }
 </style>
 </head>
 <body>
@@ -224,6 +233,28 @@ html, body {
             <path d="M2.6 20V9.2L12 4.2l9.4 5V20h-3.6v-7.6H6.2V20Z"></path>
             <path d="M6.2 14.4h11.6v1.4H6.2Z"></path>
             <path d="M6.2 17.2h11.6v1.4H6.2Z"></path>
+        </g>
+    </svg>
+</div>
+
+<!-- WRENCH APPROACHING: the dark disc, the wrench in white (a resource's bay: a workshop's floor). -->
+<div class="icon wrench approaching">
+    <svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+        <circle class="disc" cx="64" cy="64" r="52"></circle>
+        <g class="tool" transform="translate(28 28) scale(3)" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20.14 5.99A4.6 4.6 0 1 1 18.01 3.86L14.52 7.36L16.64 9.49Z"></path>
+            <path d="M14.2 9.8 4.9 19.1" fill="none" stroke-width="3.6"></path>
+        </g>
+    </svg>
+</div>
+
+<!-- WRENCH PARKED: the disc lit white, the wrench cut out of it. -->
+<div class="icon wrench parked">
+    <svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+        <circle class="disc-on" cx="64" cy="64" r="52"></circle>
+        <g class="tool-on" transform="translate(28 28) scale(3)" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20.14 5.99A4.6 4.6 0 1 1 18.01 3.86L14.52 7.36L16.64 9.49Z"></path>
+            <path d="M14.2 9.8 4.9 19.1" fill="none" stroke-width="3.6"></path>
         </g>
     </svg>
 </div>

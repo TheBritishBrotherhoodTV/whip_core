@@ -721,6 +721,8 @@ end
 -- Config.X. The entries are whip_core's settings entries (docs.html#registersettings) with no `default`.
 -- A 'record' entry is one card for several values of one table: key = 'Turbo', fields = { { key =
 -- 'TorqueGain', ... }, ... }, each field kept as its own setting ('Turbo.TorqueGain').
+-- `preview = 'html/settings.html'` shows a page of your own beside the settings and tells it every value as it
+-- is edited; `preview = false` on a group leaves it out there (docs.html#resource-settings).
 -- The page is declared again whenever whip_core starts; a refusal is printed here, with why.
 
 local _configHooks = {}   -- { { path, fn }, ... } from Whip.onConfigChanged
@@ -825,7 +827,7 @@ function Whip.configPage(def)
     end
     -- THE DEFAULTS ARE TAKEN NOW, before anything saved is written into Config: config.lua's values.
     local groups = def.groups or { { label = def.label, settings = def.settings } }
-    local page = { label = def.label, groups = {} }
+    local page = { label = def.label, preview = def.preview, groups = {} }
     local keys = {}
     for gi, g in ipairs(type(groups) == 'table' and groups or {}) do
         local list = {}
@@ -853,6 +855,8 @@ function Whip.configPage(def)
             end
         end
         page.groups[gi] = { id = type(g) == 'table' and g.id or nil, label = type(g) == 'table' and g.label or nil, settings = list }
+        -- Only `false` means anything (no preview beside this group); `x and false or nil` would lose it.
+        if type(g) == 'table' and g.preview == false then page.groups[gi].preview = false end
     end
     Whip.register(function()
         local ok, why = exports[CORE]:__RegisterSettings(page)

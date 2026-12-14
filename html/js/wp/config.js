@@ -21,6 +21,7 @@ import { nuiCallback } from '../utils.js';
 import { screenRect } from '../pad-cursor.js';
 import { number } from './format.js';
 import { BLIP_COLOURS } from './pickers.js';
+import { ICON_PATH } from '../ui-icons.js';
 
 // A vector's axes to 3 places: the game keeps them as 32-bit floats (-360.96 comes back as
 // -360.9599914…), and an admin typing the same number again must not read as a change.
@@ -364,6 +365,19 @@ function same(a, b) {
 // Current Stats names stats as the gauge row does.
 export { valueOf as settingValue, describe as describeSetting, check as checkSetting, same as sameSetting, unitParts, statLabel };
 
+// ---- A page's preview (Whip.configPage `preview`): its resource's own page beside the settings ----
+//
+// The frame gets one end of a MessageChannel when it loads ({ whipSettings: 'port' }), posted to its own address.
+// Panel to frame: 'values' (every value, unsaved edits included; the choices once) and 'at' (the setting pointed at).
+// Frame to panel: 'ready', 'place' (where it is) and 'show' (a setting to bring up). Only the channel carries these,
+// so a frame cannot press anything of whip's.
+
+const PREVIEW_OWNER = /^[A-Za-z0-9_-]{1,64}$/;
+
+// A checklist's line: what it says, and its tick.
+const TICK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" '
+    + 'stroke-linejoin="round" aria-hidden="true">' + ICON_PATH.check + '</svg>';
+
 export function makeSettingsSection(def) {
     const sid = def.id;
     let page = null;                 // this section's page: { owner, label, groups }
@@ -377,6 +391,13 @@ export function makeSettingsSection(def) {
     // A table setting's rows as typed (records: the rows; map: [{ key, value }]), wrong ones too,
     // so a half-typed cell survives a redraw. Gone once the edit is discarded, reset or saved.
     const drafts = new Map();
+    // The preview while this section is on screen: its frame, whether it listens, the setting last pointed at, and
+    // whether it has the choices (sent once per frame: an engine list is long).
+    const pv = { frame: null, port: null, ready: false, on: false, at: null, sentChoices: false, timer: null, pointTimer: null };
+    // A checklist's view, kept over redraws: path -> { query, open: Set of group values, fill, countEl }.
+    const lists = new Map();
+    // A row added to be placed (cfgRowAddPlace), while it is being placed: { path, row, field }, else null.
+    let placingRow = null;
 
     const keyOf = (s) => s.path;
 
@@ -408,15 +429,35 @@ export function makeSettingsSection(def) {
 
     // ---- the list of groups ----
 
+    /** A page with a preview has its groups as tabs along the top, so the preview has the left of the pane. */
+    const tabbed = () => !!(page && page.preview) && !def.section;
+
     function renderList() {
         els.list.innerHTML = '';
+        els.tabList.innerHTML = '';
+        if (els.col) els.col.style.display = tabbed() ? 'none' : '';
+        els.tabs.style.display = tabbed() ? '' : 'none';
+        // The search box (docked at the top of the list column by the shell) moves to the tabs' row.
+        const searchBar = tabbed() && els.col ? els.col.querySelector('.wp-toolbar') : null;
+        if (searchBar) els.tabs.appendChild(searchBar);
         if (!page) return;
+        if (tabbed() && !page.groups.some((g) => g.id === groupId)) groupId = page.groups.length ? page.groups[0].id : null;
         for (const g of page.groups) {
             const shown = g.settings.filter(matches);
             if (search && shown.length === 0) continue;
             // What is saved, against the default.
             const changed = g.settings.filter((s) => !same(savedOf(s), defaultOf(s))).length;
             const edits = g.settings.filter((s) => pending.has(keyOf(s))).length;
+            if (tabbed()) {
+                const tab = WP.el('button', 'wp-tab' + (g.id === groupId ? ' wp-tab-active' : ''));
+                tab.type = 'button';
+                tab.dataset.action = 'cfgGroup';
+                tab.dataset.id = g.id;
+                tab.appendChild(WP.el('span', null, g.label));
+                if (edits) tab.appendChild(WP.el('span', 'wp-pill wp-pill-warn', String(edits)));
+                els.tabList.appendChild(tab);
+                continue;
+            }
             const item = WP.listItem({
                 title: g.label,
                 sub: search ? shown.length + ' match' + (shown.length === 1 ? '' : 'es')
@@ -518,14 +559,23 @@ export function makeSettingsSection(def) {
         const cols = columnsOf(s);
         const wrap = WP.el('div', 'cfg-table-wrap');
         const table = WP.el('table', 'cfg-table');
-        const head = WP.el('tr');
-        if (s.type === 'map') head.appendChild(WP.el('th', null, s.keyLabel || 'Name'));
-        for (const f of cols) head.appendChild(WP.el('th', null, (f.label || f.key) + (f.unit ? ' (' + f.unit + ')' : '')));
-        head.appendChild(WP.el('th'));
-        table.appendChild(head);
+        // Each row named in its first cell: by its place in the list (`rowLabel`: 'Dyno' 1, 2, ...) or by one of its
+        // own keys (`rowName`: a part's name, not edited here). Named rows with one column need no heading.
+        const named = s.rowLabel || s.rowName;
+        const bare = named && cols.length === 1 && s.type !== 'map';   // its one column's unit sits by each box
+        if (!bare) {
+            const head = WP.el('tr');
+            if (named) head.appendChild(WP.el('th'));
+            if (s.type === 'map') head.appendChild(WP.el('th', null, s.keyLabel || 'Name'));
+            for (const f of cols) head.appendChild(WP.el('th', null, (f.label || f.key) + (f.unit ? ' (' + f.unit + ')' : '')));
+            head.appendChild(WP.el('th'));
+            table.appendChild(head);
+        }
         rows.forEach((r, i) => {
             const tr = WP.el('tr');
             tr.dataset.row = i;
+            if (s.rowLabel) tr.appendChild(WP.el('td', 'cfg-cell-name', s.rowLabel + ' ' + (i + 1)));
+            else if (s.rowName) tr.appendChild(WP.el('td', 'cfg-cell-name', String(getField(r, s.rowName) ?? '')));
             if (s.type === 'map') {
                 const td = WP.el('td');
                 const key = WP.input({ value: r.key === undefined || r.key === null ? '' : r.key, inputAction: 'cfgCell',
@@ -539,7 +589,12 @@ export function makeSettingsSection(def) {
             }
             for (const f of cols) {
                 const td = WP.el('td');
-                td.appendChild(cell(s, f, i, cellValue(s, r, f)));
+                const u = bare ? unitParts(f) : null;
+                const box = u && (u.before || u.after) ? WP.el('div', 'cfg-cell-united') : td;
+                if (u && u.before) box.appendChild(WP.el('span', 'cfg-unit', u.before));
+                box.appendChild(cell(s, f, i, cellValue(s, r, f)));
+                if (u && u.after) box.appendChild(WP.el('span', 'cfg-unit', u.after));
+                if (box !== td) td.appendChild(box);
                 tr.appendChild(td);
             }
             const td = WP.el('td', 'cfg-cell-end');
@@ -556,9 +611,13 @@ export function makeSettingsSection(def) {
         wrap.appendChild(table);
         if (rows.length === 0) wrap.appendChild(WP.el('div', 'cfg-table-empty', 'No rows.'));
         if (!s.maxItems || rows.length < s.maxItems) {
-            const add = WP.btn('Add a row', 'cfgRowAdd', 'ghost', s.path);
+            // `addPlaces`: a new row is placed in the world at once (its first field with `place`), and goes again if
+            // that is cancelled.
+            const add = WP.btn(s.addLabel || 'Add a row', s.addPlaces ? 'cfgRowAddPlace' : 'cfgRowAdd', s.addPlaces ? 'primary' : 'ghost', s.path);
             add.classList.add('wp-btn-sm');
             wrap.appendChild(add);
+        } else if (s.maxItems && (s.minItems || 0) < s.maxItems) {
+            wrap.appendChild(WP.el('div', 'cfg-table-empty', 'The most there can be: ' + s.maxItems + '.'));
         }
         return wrap;
     }
@@ -1185,7 +1244,391 @@ export function makeSettingsSection(def) {
         return input;
     }
 
-    /** One setting's row. `compact`: a field inside a form card (an item's weight): no path, no
+    // ---- a checklist (widget 'checklist'): a list setting drawn as ticks, grouped, searched when long ----
+    //
+    // `listed` 'off' (the default): a value in the list is unticked; 'on': ticked. What can be ticked is s.choices
+    // (the server's, made at each send) or s.options, each { value, label, group, note }. A group can be switched off
+    // as a whole by another list of the page (groupSwitch), and marked by a third (groupMark: { path, label }); both
+    // are drawn here, not as rows of their own.
+
+    function checklistPaths(s) {
+        return [s.path, s.groupSwitch, s.groupMark && s.groupMark.path].filter(Boolean);
+    }
+
+    const listOf = (s) => (s && Array.isArray(current(s)) ? current(s) : []);
+
+    function checklistEditor(s) {
+        const view = lists.get(s.path) || { query: '', open: new Set() };
+        lists.set(s.path, view);
+        const choices = Array.isArray(s.choices) ? s.choices : (Array.isArray(s.options) ? s.options : []);
+        const sw = s.groupSwitch ? settingAt(s.groupSwitch) : null;
+        const mk = s.groupMark ? settingAt(s.groupMark.path) : null;
+        const box = WP.el('div', 'cfg-chk');
+        box.dataset.path = s.path;
+
+        const tools = WP.el('div', 'cfg-chk-tools');
+        if (choices.length > 12) {
+            const search = WP.el('label', 'wp-search');
+            const icon = WP.el('span', 'wp-search-icon');
+            icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" '
+                + 'stroke-linecap="round" aria-hidden="true">' + ICON_PATH.search + '</svg>';   // a fixed icon, no data
+            search.appendChild(icon);
+            const input = WP.input({ value: view.query, inputAction: 'cfgChkSearch', placeholder: 'Search ' + choices.length });
+            input.dataset.chk = s.path;
+            search.appendChild(input);
+            tools.appendChild(search);
+        }
+        view.countEl = WP.el('span', 'wp-pill');
+        tools.appendChild(view.countEl);
+        const reset = WP.btn('Reset', 'cfgChkReset', 'ghost', s.path);
+        reset.classList.add('wp-btn-sm');
+        tools.appendChild(reset);
+        box.appendChild(tools);
+
+        const listEl = WP.el('div', 'cfg-chk-list');
+        box.appendChild(listEl);
+        view.fill = () => {
+            const listed = new Set(listOf(s).map(String));
+            const ticked = (c) => (s.listed === 'on' ? listed.has(String(c.value)) : !listed.has(String(c.value)));
+            const off = new Set(listOf(sw).map(String));
+            const marked = new Set(listOf(mk).map(String));
+            const live = (c) => ticked(c) && !off.has(String(c.group));
+            view.countEl.textContent = choices.filter(live).length + ' of ' + choices.length;
+            reset.style.display = checklistPaths(s).some((p) => !same(current(settingAt(p)), defaultOf(settingAt(p))))
+                ? '' : 'none';
+            const top = listEl.scrollTop;
+            listEl.innerHTML = '';
+            const line = (c) => {
+                const b = WP.el('button', 'cfg-chk-item' + (live(c) ? '' : ' cfg-chk-out'));
+                b.type = 'button';
+                b.dataset.action = 'cfgChkItem';
+                b.dataset.chk = s.path;
+                b.dataset.value = String(c.value);
+                const tick = WP.el('span', 'cfg-chk-box' + (ticked(c) ? ' on' : ''));
+                tick.innerHTML = TICK;   // a fixed icon, no data
+                b.appendChild(tick);
+                b.appendChild(WP.el('span', 'cfg-chk-name', c.label !== undefined ? c.label : String(c.value)));
+                if (c.note) b.appendChild(WP.el('span', 'cfg-chk-note', c.note));
+                return b;
+            };
+            const q = view.query.trim().toLowerCase();
+            if (q) {
+                const hits = choices.filter((c) => String(c.label || '').toLowerCase().includes(q)
+                    || String(c.value).toLowerCase().includes(q));
+                if (!hits.length) listEl.appendChild(WP.el('div', 'cfg-table-empty', 'Nothing matches "' + view.query + '"'));
+                for (const c of hits.slice(0, 200)) listEl.appendChild(line(c));
+                if (hits.length > 200) listEl.appendChild(WP.el('div', 'cfg-table-empty', (hits.length - 200) + ' more: search closer'));
+                return;
+            }
+            // In the order choiceGroups gives, then any other group as it comes; none at all is one plain list.
+            const order = (Array.isArray(s.choiceGroups) ? s.choiceGroups : []).map((g) => g.value);
+            for (const c of choices) if (c.group !== undefined && c.group !== null && !order.some((v) => String(v) === String(c.group))) order.push(c.group);
+            if (!order.length) {
+                for (const c of choices) listEl.appendChild(line(c));
+                return;
+            }
+            for (const gv of order) {
+                const inGroup = choices.filter((c) => String(c.group) === String(gv));
+                if (!inGroup.length) continue;
+                const named = (Array.isArray(s.choiceGroups) ? s.choiceGroups : []).find((g) => String(g.value) === String(gv));
+                const isOff = off.has(String(gv));
+                const open = view.open.has(String(gv));
+                const grp = WP.el('div', 'cfg-chk-group' + (open ? ' open' : '') + (isOff ? ' cfg-chk-off' : ''));
+                const head = WP.el('div', 'cfg-chk-head');
+                const name = WP.el('button', 'cfg-chk-gname');
+                name.type = 'button';
+                name.dataset.action = 'cfgChkOpen';
+                name.dataset.chk = s.path;
+                name.dataset.group = String(gv);
+                const caret = WP.el('span', 'wp-group-caret');
+                caret.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" '
+                    + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON_PATH.forward + '</svg>';   // fixed
+                name.appendChild(caret);
+                name.appendChild(WP.el('span', null, named && named.label !== undefined ? named.label : String(gv)));
+                head.appendChild(name);
+                head.appendChild(WP.el('span', 'cfg-chk-count',
+                    (isOff ? 0 : inGroup.filter(ticked).length) + ' of ' + inGroup.length));
+                if (mk) {
+                    const chip = WP.btn(s.groupMark.label || 'Marked', 'cfgChkMark', null, s.path);
+                    chip.className = 'cfg-chk-mark' + (marked.has(String(gv)) ? ' on' : '');
+                    chip.dataset.group = String(gv);
+                    head.appendChild(chip);
+                }
+                if (sw) {
+                    const t = WP.btn(isOff ? 'Off' : 'On', 'cfgChkSwitch', isOff ? null : 'primary', s.path);
+                    t.classList.add('wp-btn-sm', 'cfg-toggle');
+                    t.dataset.group = String(gv);
+                    head.appendChild(t);
+                }
+                grp.appendChild(head);
+                if (open) {
+                    const body = WP.el('div', 'cfg-chk-body');
+                    for (const c of inGroup) body.appendChild(line(c));
+                    grp.appendChild(body);
+                }
+                listEl.appendChild(grp);
+            }
+            listEl.scrollTop = top;
+        };
+        view.fill();
+        return box;
+    }
+
+    /** Tick or untick one value of a list setting (a checklist's own, or its group switch or mark), checked as the
+     *  list's own value is. */
+    function checklistFlip(s, raw) {
+        if (!s) return;
+        const num = s.item && (s.item.type === 'int' || s.item.type === 'number');
+        const v = num ? Number(raw) : raw;
+        const list = listOf(s).slice();
+        const i = list.findIndex((x) => String(x) === String(v));
+        if (i >= 0) list.splice(i, 1); else list.push(v);
+        const c = check(s, list.join(','));
+        if (c.why) { WP.result(s.label + ' ' + c.why, 'err'); return; }
+        setPending(s, c.value);
+        checklistChanged();
+    }
+
+    /** After a checklist edit: every checklist redrawn in place (a group switch is another list's), the rows marked. */
+    function checklistChanged() {
+        for (const { s } of allSettings()) {
+            if (s.widget !== 'checklist') continue;
+            const view = lists.get(s.path);
+            if (view && view.fill && els.detail.contains(view.countEl)) view.fill();
+            const r = els.detail.querySelector('.cfg-row[data-path="' + CSS.escape(s.path) + '"]');
+            if (r) r.classList.toggle('cfg-row-edited', checklistPaths(s).some((p) => pending.has(p)));
+        }
+        renderList();
+        renderBar();
+    }
+
+    // ---- a record of slider ends (its fields' `pair` and `endOf`): one line a slider, lowest to highest ----
+
+    function rangesCard(fields) {
+        const first = fields[0];
+        const card = WP.el('div', 'cfg-row cfg-form cfg-ranges-card');
+        card.dataset.path = first.form;
+        const head = WP.el('div', 'cfg-row-head');
+        head.appendChild(WP.el('span', 'cfg-row-label', first.formLabel || first.form));
+        card.appendChild(head);
+        if (first.formHelp) card.appendChild(WP.el('div', 'wp-hint cfg-help', first.formHelp));
+        const grid = WP.el('div', 'cfg-ranges');
+        const pairs = [];
+        for (const f of fields) {
+            let p = pairs.find((x) => x.key === f.pair);
+            if (!p) { p = { key: f.pair, label: f.pairLabel || f.pair }; pairs.push(p); }
+            p[f.endOf] = f;
+        }
+        for (const p of pairs) {
+            if (!p.min || !p.max) continue;
+            grid.appendChild(WP.el('span', 'cfg-range-label', p.label));
+            for (const [f, i] of [[p.min, 0], [p.max, 1]]) {
+                if (i === 1) grid.appendChild(WP.el('span', 'cfg-range-to', 'to'));
+                const input = WP.input({ type: 'number', value: current(f), inputAction: 'cfgEdit' });
+                input.dataset.path = f.path;
+                input.classList.add('cfg-input-num', 'cfg-range-num');
+                if (f.min !== undefined && f.min !== null) input.min = f.min;
+                if (f.max !== undefined && f.max !== null) input.max = f.max;
+                input.step = f.step || 'any';
+                grid.appendChild(input);
+            }
+            grid.appendChild(WP.el('span', 'cfg-range-unit', (p.min.unit || '') + (p.min.step ? '  ·  steps of ' + p.min.step : '')));
+            const bar = WP.el('div', 'cfg-range-bar');
+            bar.dataset.pair = p.key;
+            bar.appendChild(WP.el('i'));
+            bar.appendChild(WP.el('b'));
+            grid.appendChild(bar);
+            const err = WP.el('div', 'cfg-range-err');
+            err.dataset.pair = p.key;
+            grid.appendChild(err);
+            p.bar = bar;
+            p.err = err;
+        }
+        card.appendChild(grid);
+        card._pairs = pairs;
+        refreshRanges(card);
+        return card;
+    }
+
+    /** Each line's bar (where the ends sit between what may be set, the mark at no change), its boxes marked when
+     *  edited, and what is wrong with the pair: the server refuses the same at Apply. */
+    function refreshRanges(only) {
+        const cards = only ? [only] : [...els.detail.querySelectorAll('.cfg-ranges-card')];
+        for (const card of cards) {
+            for (const p of card._pairs || []) {
+                if (!p.min || !p.max || !p.bar) continue;
+                const lo = Number(current(p.min)), hi = Number(current(p.max));
+                const floor = Number(p.min.min), ceil = Number(p.max.max);
+                const span = ceil - floor;
+                const pct = (x) => (span > 0 ? (Math.min(ceil, Math.max(floor, x)) - floor) / span * 100 : 0);
+                const fill = p.bar.firstChild, mark = p.bar.lastChild;
+                fill.style.left = pct(Math.min(lo, hi)) + '%';
+                fill.style.width = Math.max(0, pct(Math.max(lo, hi)) - pct(Math.min(lo, hi))) + '%';
+                const neutral = typeof p.min.neutral === 'number' ? p.min.neutral : null;
+                mark.style.display = neutral === null ? 'none' : '';
+                if (neutral !== null) mark.style.left = pct(neutral) + '%';
+                const step = Number(p.min.step) || 0;
+                const onStep = (x) => !step || Math.abs(x / step - Math.round(x / step)) < 1e-6;
+                let why = '';
+                if (!(lo < hi)) why = 'the lowest must be below the highest';
+                else if (!onStep(lo) || !onStep(hi)) why = 'each end must be a whole step of ' + step;
+                else if (neutral !== null && (neutral < lo || neutral > hi)) why = neutral + (p.min.unit || '') + ' (no change) must be inside';
+                p.err.textContent = why ? p.label + ': ' + why : '';
+                for (const f of [p.min, p.max]) {
+                    const input = card.querySelector('input[data-path="' + CSS.escape(f.path) + '"]');
+                    if (input) input.classList.toggle('cfg-range-edited', pending.has(keyOf(f)));
+                }
+            }
+        }
+    }
+
+    // ---- the preview ----
+
+    function previewPane() {
+        const pane = WP.el('div', 'cfg-pv');
+        pane.style.display = 'none';
+        els.pvBox = WP.el('div', 'cfg-pv-box');
+        pane.appendChild(els.pvBox);
+        els.pvPlace = WP.el('div', 'cfg-pv-place');
+        pane.appendChild(els.pvPlace);
+        // The page is drawn at 1920×1080 and scaled to the box, in one transform (never zoom: ui.md, Scaling).
+        const box = els.pvBox;
+        new ResizeObserver(() => box.style.setProperty('--pv-k', String(box.clientWidth / 1920))).observe(box);
+        return pane;
+    }
+
+    /** The frame while the section is on screen and its page has a preview; the pane shown for a group that has it. */
+    function previewSync() {
+        if (!els.pv) return;
+        const want = pv.on && tabbed() && PREVIEW_OWNER.test(def.owner);
+        if (want && !pv.frame) {
+            const origin = 'https://cfx-nui-' + def.owner;
+            const f = document.createElement('iframe');
+            f.className = 'cfg-pv-frame';
+            f.title = page.label + ' as players see it';
+            f.src = origin + '/' + page.preview;
+            // Loaded (its scripts have run): its end of the channel, to its own address only.
+            f.addEventListener('load', () => {
+                if (pv.frame !== f || !f.contentWindow) return;
+                if (pv.port) pv.port.close();
+                const ch = new MessageChannel();
+                pv.port = ch.port1;
+                pv.ready = false;
+                ch.port1.onmessage = (e) => previewMessage(e.data);
+                f.contentWindow.postMessage({ whipSettings: 'port' }, origin, [ch.port2]);
+            });
+            els.pvBox.appendChild(f);
+            pv.frame = f;
+            pv.ready = false;
+            pv.sentChoices = false;
+            pv.at = null;
+        } else if (!want && pv.frame) {
+            previewStop();
+        }
+        const g = page && page.groups.find((x) => x.id === groupId);
+        els.pv.style.display = want && !search && g && !g.noPreview ? '' : 'none';
+    }
+
+    function previewStop() {
+        if (pv.port) pv.port.close();
+        pv.port = null;
+        if (pv.frame) pv.frame.remove();
+        pv.frame = null;
+        pv.ready = false;
+        clearTimeout(pv.timer);
+        clearTimeout(pv.pointTimer);
+    }
+
+    function previewPost(msg) {
+        if (pv.port && pv.ready) pv.port.postMessage(msg);
+    }
+
+    /** Every setting of the page as it stands, unsaved edits included; the choices with the first. */
+    function previewValues() {
+        const values = {};
+        for (const { s } of allSettings()) values[s.path] = current(s);
+        const msg = { whipSettings: 'values', values };
+        if (!pv.sentChoices) {
+            const choices = {};
+            for (const { s } of allSettings()) if (Array.isArray(s.choices)) choices[s.path] = s.choices;
+            msg.choices = choices;
+            pv.sentChoices = true;
+        }
+        previewPost(msg);
+    }
+
+    /** After any edit: the values again, a moment later, so a number typed is one message. */
+    function previewChanged() {
+        if (!pv.ready) return;
+        clearTimeout(pv.timer);
+        pv.timer = setTimeout(previewValues, 80);
+    }
+
+    /** A group opened: the preview is told its id (with no setting), to show where that group's settings are. */
+    function previewGroup() {
+        if (!pv.ready || !groupId) return;
+        pv.at = 'group:' + groupId;
+        previewPost({ whipSettings: 'at', group: groupId, path: null, row: null });
+    }
+
+    function previewAt(path, row) {
+        if (!pv.ready || !path) return;
+        const key = path + '#' + (row === undefined || row === null ? '' : row);
+        if (key === pv.at) return;
+        pv.at = key;
+        previewPost({ whipSettings: 'at', path, row: row === undefined ? null : row });
+    }
+
+    /** A box or row pointed at (the mouse, a moment later; a field's focus at once): the preview goes there. */
+    function previewPoint(node, now) {
+        if (!pv.ready || !node || !node.closest) return;
+        const el = node.closest('[data-path]');
+        if (!el || !els.detail.contains(el)) return;
+        const tr = node.closest('tr[data-row]');
+        const path = el.dataset.path;
+        const row = tr ? Number(tr.dataset.row) : undefined;
+        clearTimeout(pv.pointTimer);
+        if (now) previewAt(path, row);
+        else pv.pointTimer = setTimeout(() => previewAt(path, row), 120);
+    }
+
+    function previewMessage(d) {
+        if (!d || typeof d !== 'object') return;
+        if (d.whipSettings === 'ready') {
+            pv.ready = true;
+            pv.at = null;
+            previewValues();
+            previewGroup();
+        } else if (d.whipSettings === 'place') {
+            els.pvPlace.textContent = typeof d.text === 'string' ? d.text.slice(0, 160) : '';
+        } else if (d.whipSettings === 'show' && typeof d.path === 'string') {
+            showSetting(d.path, Number.isInteger(d.row) ? d.row : null);
+        }
+    }
+
+    /** The preview was clicked on a part: its settings' group comes up, the row lit. */
+    function showSetting(path, row) {
+        const found = allSettings().find(({ s }) => s.path === path);
+        if (!found) return;
+        pv.at = path + '#' + (row === null ? '' : row);   // the preview is there already
+        if (found.g.id !== groupId || search) {
+            groupId = found.g.id;
+            search = '';
+            const input = document.getElementById('cfg-search-' + sid);
+            if (input) input.value = '';
+            renderAll();
+        }
+        const r = els.detail.querySelector('[data-path="' + CSS.escape(path) + '"]')
+            || els.detail.querySelector('[data-path="' + CSS.escape(found.s.form || '') + '"]');
+        if (!r) return;
+        const lit = row !== null ? (r.querySelector('tr[data-row="' + row + '"]') || r) : r;
+        lit.scrollIntoView({ block: 'nearest' });
+        lit.classList.remove('cfg-lit');
+        void lit.offsetWidth;   // starts the flash again
+        lit.classList.add('cfg-lit');
+    }
+
+    /** One setting's row. `compact`: a field inside a form card (an item's weight): no
      *  help, no "changed by" — the card says those once. */
     function row(s, compact) {
         const r = WP.el('div', compact ? 'cfg-row cfg-row-compact' : 'cfg-row');
@@ -1198,7 +1641,6 @@ export function makeSettingsSection(def) {
         // (No dot for a setting changed from its default. The group's list says how many are,
         // and the row has its Reset.)
         const isChanged = !same(current(s), defaultOf(s));
-        if (!compact) head.appendChild(WP.el('span', 'cfg-row-path', s.path));
         const spacer = WP.el('span', 'cfg-spacer');
         head.appendChild(spacer);
         if (s.waiting && !edited) {
@@ -1228,6 +1670,15 @@ export function makeSettingsSection(def) {
         if (s.apply === 'restart') {
             r.appendChild(WP.el('div', 'cfg-why', 'Takes effect when ' + def.owner + ' next starts. ' + (s.why || '')));
         }
+        // A checklist draws its own line: what is ticked, by group, with its count and its Reset.
+        if (s.widget === 'checklist') {
+            if (checklistPaths(s).some((p) => pending.has(p))) r.classList.add('cfg-row-edited');
+            r.appendChild(checklistEditor(s));
+            const err = WP.el('div', 'wp-field-msg cfg-error');
+            err.style.display = 'none';
+            r.appendChild(err);
+            return r;
+        }
 
         const line = WP.el('div', 'cfg-row-edit');
         const num = s.type === 'int' || s.type === 'number';
@@ -1235,7 +1686,6 @@ export function makeSettingsSection(def) {
         if (num && u.before) line.appendChild(WP.el('span', 'cfg-unit', u.before));
         line.appendChild(editor(s));
         if (num && u.after) line.appendChild(WP.el('span', 'cfg-unit', u.after));
-        line.appendChild(WP.el('span', 'cfg-default', 'Default: ' + describe(s, defaultOf(s))));
         if (isChanged) {
             const reset = WP.btn('Reset', 'cfgReset', 'ghost', s.path);
             reset.classList.add('wp-btn-sm');
@@ -1268,15 +1718,35 @@ export function makeSettingsSection(def) {
         return allSettings().some(({ s: o }) => o.shownWhen && o.shownWhen.path === s.path);
     }
 
-    /** Rows into `into`, the fields of one form (an item, a stat: s.form) together in one card. */
+    /** The settings a checklist draws inside its own row (its groupSwitch and groupMark lists). */
+    function drawnInChecklist() {
+        const inside = new Set();
+        for (const { s } of allSettings()) {
+            if (s.widget !== 'checklist') continue;
+            if (s.groupSwitch) inside.add(s.groupSwitch);
+            if (s.groupMark && s.groupMark.path) inside.add(s.groupMark.path);
+        }
+        return inside;
+    }
+
+    /** Rows into `into`, the fields of one form (an item, a stat: s.form) together in one card. A form of slider
+     *  ends (its fields' `pair`) is one card of lines, lowest to highest. */
     function renderRows(list, into) {
         let grid = null;
         let form = null;
+        const inside = drawnInChecklist();
         for (const s of list) {
-            if (!shownNow(s)) continue;
+            if (!shownNow(s) || inside.has(s.path)) continue;
             if (!s.form) {
                 form = null;
                 into.appendChild(row(s));
+                continue;
+            }
+            if (s.pair) {
+                if (s.form !== form) {
+                    form = s.form;
+                    into.appendChild(rangesCard(list.filter((x) => x.form === s.form && x.pair)));
+                }
                 continue;
             }
             if (s.form !== form) {
@@ -1286,7 +1756,6 @@ export function makeSettingsSection(def) {
                 const card = WP.el('div', 'cfg-row cfg-form' + (s.camera ? ' cfg-form-camera' : ''));
                 const head = WP.el('div', 'cfg-row-head');
                 head.appendChild(WP.el('span', 'cfg-row-label', s.formLabel || s.form));
-                head.appendChild(WP.el('span', 'cfg-row-path', s.form));
                 card.appendChild(head);
                 if (s.formHelp) card.appendChild(WP.el('div', 'wp-hint cfg-help', s.formHelp));
                 grid = WP.el('div', 'cfg-form-grid');
@@ -1298,6 +1767,11 @@ export function makeSettingsSection(def) {
     }
 
     function renderDetail() {
+        renderDetailRows();
+        previewSync();
+    }
+
+    function renderDetailRows() {
         els.detail.innerHTML = '';
         if (!page) {
             els.detail.appendChild(WP.empty(gone
@@ -1345,6 +1819,9 @@ export function makeSettingsSection(def) {
         }
         els.discard.disabled = (n === 0 && !halfTyped) || !!sending;
         els.bar.classList.toggle('cfg-bar-live', n > 0);
+        // Every edit comes through here: the slider ends' bars, and the preview told.
+        refreshRanges();
+        previewChanged();
     }
 
     /** Redraw the rows, keeping the box being typed in: another admin's save redraws the page,
@@ -1471,6 +1948,23 @@ export function makeSettingsSection(def) {
 
     /** A point placed in the world ({ path, row?, field?, value: { x, y, z, w } }): into a row's cell, as "Here" does,
      *  or into a position setting, as "Use where I stand" does, waiting for Apply. */
+    /** A place field's parts placed apart, each kept in a field of the row: `place.parts` with
+     *  `own`, an `id` and the `field` that holds where it stands. */
+    function ownParts(f) {
+        const parts = f && f.place && Array.isArray(f.place.parts) ? f.place.parts : [];
+        return parts.filter((p) => p && p.own === true && typeof p.id === 'string' && typeof p.field === 'string');
+    }
+
+    /** Where a row's parts placed apart stand now, by id, for the place to start from. */
+    function partsAtOf(f, rec) {
+        const out = {};
+        for (const part of ownParts(f)) {
+            const at = getField(rec || {}, part.field);
+            if (at && typeof at.x === 'number') out[part.id] = at;
+        }
+        return out;
+    }
+
     function takePoint(d) {
         const s = settingAt(d && d.path);
         const pos = d && d.value;
@@ -1482,7 +1976,15 @@ export function makeSettingsSection(def) {
             if (!row || !f) return;
             const v = { x: r2(pos.x), y: r2(pos.y), z: r2(pos.z) };
             if (f.type === 'vec4') v.w = r2(pos.w || 0);
-            setField(s.type === 'map' ? (row.value = row.value || {}) : row, d.field, v);
+            const rec = s.type === 'map' ? (row.value = row.value || {}) : row;
+            setField(rec, d.field, v);
+            // Its parts placed apart: each kept in its own field where it was placed, and emptied when it came back
+            // without one (its model not on this server: the row's default place again).
+            for (const part of ownParts(f)) {
+                const at = d.parts && d.parts[part.id];
+                setField(rec, part.field, at && typeof at.x === 'number'
+                    ? { x: r2(at.x), y: r2(at.y), z: r2(at.z), w: r2(at.w || 0) } : null);
+            }
             renderDetailKeepingFocus();
             draftChanged(s);
             return;
@@ -1512,11 +2014,19 @@ export function makeSettingsSection(def) {
         hidden: def.hidden,
 
         render(root) {
+            previewStop();   // a frame from the last open went with its page
             els = {};
             // The shell builds the section afresh at every open, with an empty search box.
             search = '';
             const split = WP.el('div', 'wp-split');
             els.list = WP.el('div', 'wp-list');
+            // A page with a preview has its groups as tabs instead (renderList), and the preview beside the rows. The
+            // search joins the tabs' row then (its list column is not shown).
+            els.tabs = WP.el('div', 'wp-tabs cfg-pv-tabs');
+            els.tabs.style.display = 'none';
+            els.tabList = WP.el('div', 'cfg-pv-tablist');
+            els.tabs.appendChild(els.tabList);
+            root.appendChild(els.tabs);
             // A page that is one group has no list to pick from, and nothing to search.
             if (!def.section) {
                 // The search goes to the top of the group list (the shell's dockToolbars). What the page
@@ -1527,9 +2037,15 @@ export function makeSettingsSection(def) {
                 const col = WP.el('div', 'wp-list-col');
                 col.appendChild(els.list);
                 split.appendChild(col);
+                els.col = col;
+                els.pv = previewPane();
+                split.appendChild(els.pv);
             }
             els.detail = WP.el('div', 'wp-detail cfg-detail');
             split.appendChild(els.detail);
+            // Pointing at a setting moves the preview to where it shows.
+            els.detail.addEventListener('mouseover', (e) => previewPoint(e.target, false));
+            els.detail.addEventListener('focusin', (e) => previewPoint(e.target, true));
             root.appendChild(split);
 
             els.bar = WP.el('div', 'cfg-bar');
@@ -1555,6 +2071,8 @@ export function makeSettingsSection(def) {
                 // A satellite that stopped: nothing to check its edits against, so they are kept
                 // as they are until it starts again.
                 gone = !page;
+                // The choices may have changed with the page (an engine list rebuilt): the preview has them again.
+                pv.sentChoices = false;
                 if (gone) {
                     renderList();
                     renderDetail();
@@ -1593,7 +2111,19 @@ export function makeSettingsSection(def) {
                 takeCamera(settingAt(payload && payload.path), payload);
             } else if (kind === 'pointPlaced') {
                 // Place in the world (tools/place_point.lua): the point, as an edit waiting for Apply.
+                placingRow = null;
                 takePoint(payload);
+            } else if (kind === 'pointCancelled') {
+                // Esc in the world: a row added only to be placed (cfgRowAddPlace) goes again, if it is still empty.
+                const p = placingRow;
+                placingRow = null;
+                const s = p && payload && payload.path === p.path && payload.row === p.row ? settingAt(p.path) : null;
+                const rows = s ? draftOf(s) : null;
+                if (rows && rows[p.row] && getField(rows[p.row], p.field) === undefined) {
+                    rows.splice(p.row, 1);
+                    renderDetailKeepingFocus();
+                    draftChanged(s);
+                }
             } else if (kind === 'heroShotEdited') {
                 // Done in the world (Edit in world): that place's shot, as an edit waiting for Apply.
                 const s = settingAt('CharSelect.slots');
@@ -1612,6 +2142,11 @@ export function makeSettingsSection(def) {
             }
         },
 
+        // The preview runs only while its page is on screen: its frame is made on entering and gone on leaving
+        // (another section, or the panel shut), so a resource's page costs nothing the rest of the time.
+        onEnter() { pv.on = true; previewSync(); },
+        onLeave() { pv.on = false; previewSync(); },
+
         onEscape() {
             if (search) {
                 search = '';
@@ -1625,7 +2160,46 @@ export function makeSettingsSection(def) {
 
         actions: {
             cfgSearch: (el) => { search = el.value.trim(); renderList(); renderDetail(); },
-            cfgGroup: (el) => { groupId = el.dataset.id; search = ''; const i = document.getElementById('cfg-search-' + sid); if (i) i.value = ''; renderAll(); },
+            // A checklist (checklistEditor): a value ticked or unticked, a group switched off or marked, opened,
+            // searched, or the lot put back to its defaults.
+            cfgChkItem: (el) => checklistFlip(settingAt(el.dataset.chk), el.dataset.value),
+            cfgChkSwitch: (el) => {
+                const s = settingAt(el.dataset.arg);
+                if (s && s.groupSwitch) checklistFlip(settingAt(s.groupSwitch), el.dataset.group);
+            },
+            cfgChkMark: (el) => {
+                const s = settingAt(el.dataset.arg);
+                if (s && s.groupMark) checklistFlip(settingAt(s.groupMark.path), el.dataset.group);
+            },
+            cfgChkOpen: (el) => {
+                const view = lists.get(el.dataset.chk);
+                if (!view) return;
+                if (view.open.has(el.dataset.group)) view.open.delete(el.dataset.group); else view.open.add(el.dataset.group);
+                view.fill();
+            },
+            cfgChkSearch: (el) => {
+                const view = lists.get(el.dataset.chk);
+                if (!view) return;
+                view.query = el.value;
+                view.fill();
+            },
+            cfgChkReset: (el) => {
+                const s = settingAt(el.dataset.arg);
+                if (!s) return;
+                for (const p of checklistPaths(s)) {
+                    const o = settingAt(p);
+                    if (o) setPending(o, defaultOf(o));
+                }
+                checklistChanged();
+            },
+            cfgGroup: (el) => {
+                groupId = el.dataset.id;
+                search = '';
+                const i = document.getElementById('cfg-search-' + sid);
+                if (i) i.value = '';
+                renderAll();
+                previewGroup();
+            },
             cfgToggle: async (el) => {
                 const s = settingAt(el.dataset.arg);
                 if (!s) return;
@@ -1699,6 +2273,23 @@ export function makeSettingsSection(def) {
                 renderDetailKeepingFocus();
                 draftChanged(s);
             },
+            // A list of places (`addPlaces`): the new row is placed in the world straight away. Placed, it is an edit
+            // waiting for Apply ('pointPlaced'); cancelled, the row goes again ('pointCancelled').
+            cfgRowAddPlace: (el) => {
+                const s = settingAt(el.dataset.arg);
+                const f = s && columnsOf(s).find((x) => x.place);
+                if (!s || !f || placingRow) return;
+                const rows = draftOf(s);
+                if (s.maxItems && rows.length >= s.maxItems) return;
+                rows.push({});
+                placingRow = { path: s.path, row: rows.length - 1, field: f.key };
+                renderDetailKeepingFocus();
+                nuiCallback('cfgPlacePoint', {
+                    section: sid, path: s.path, row: placingRow.row, field: f.key, at: null,
+                    place: typeof f.place === 'object' ? f.place : {},
+                    label: (s.rowLabel ? s.rowLabel + ' ' + rows.length : f.label || s.label),
+                });
+            },
             cfgRowDel: (el) => {
                 const s = settingAt(el.dataset.arg);
                 if (!s) return;
@@ -1735,10 +2326,12 @@ export function makeSettingsSection(def) {
                 const f = columnsOf(s).find((x) => x.key === field);
                 const row = draftOf(s)[i];
                 if (!f || !row) return;
-                const at = getField(s.type === 'map' ? (row.value || {}) : row, field);
+                const rec = s.type === 'map' ? (row.value || {}) : row;
+                const at = getField(rec, field);
                 nuiCallback('cfgPlacePoint', {
-                    section: sid, path: s.path, row: i, field, at: at || null,
-                    place: typeof f.place === 'object' ? f.place : {}, label: f.label || s.label,
+                    section: sid, path: s.path, row: i, field, at: at || null, partsAt: partsAtOf(f, rec),
+                    place: typeof f.place === 'object' ? f.place : {},
+                    label: s.rowLabel ? s.rowLabel + ' ' + (i + 1) : f.label || s.label,
                 });
             },
             cfgPlacePoint: (el) => {

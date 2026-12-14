@@ -118,6 +118,11 @@ local function setLooking(on)
     Focus.mouseLook('ovMove', on)
     if on then ControlBlocks.release('ovMoveLook') else ControlBlocks.hold('ovMoveLook', HOLD_LOOK) end
     SendNUIMessage({ action = 'ovMoveLook', on = on })
+    -- A caller flying its own camera (PlacePoint's `fly`) is told, to let it listen while the button is down.
+    if mv.target.onLook then
+        local ok, err = pcall(mv.target.onLook, on)
+        if not ok then print('[whip_core:objectviewer] look hook failed: ' .. tostring(err)) end
+    end
 end
 
 local function setPad(pad)
@@ -194,7 +199,10 @@ end
 --- one only this game has). `onExit` runs when it is done. A caller whose Done means more than Esc (the hand editor's
 --- save) gives `target.onDone`: the Done button runs that instead of ending Move, and the caller ends it
 --- (OvMove.stop). The bar is the caller's to word too: `target.doneText` (the button), `target.caption` (the line
---- over the name, 'Moving' when not given) and `target.keys`, { { key, text }, ... }, in place of Move's own keys.
+--- over the name, 'Moving' when not given) and `target.keys`, { { key, text }, ... }, in place of Move's own keys;
+--- `target.padKeys`, { { pad = 'a' | pads = { 'ls', 'rs' }, text }, ... }, the same on a pad. A caller with a camera
+--- of its own (PlacePoint's `fly`) gives `target.onLook(on)`, told as the right button goes down and up, and
+--- `target.padMove = false` to move the thing on a pad itself (Move then reads only B).
 ---@return boolean ok
 ---@return string|nil why
 function OvMove.start(target, onExit)
@@ -218,7 +226,7 @@ function OvMove.start(target, onExit)
     ControlBlocks.hold('ovMoveLook', HOLD_LOOK)
     SendNUIMessage({ action = 'ovMoveStart', name = target.kind == 'player' and target.label or target.name,
                      kind = target.kind, tilt = mv.tilt, caption = target.caption, doneText = target.doneText,
-                     keys = target.keys })
+                     keys = target.keys, padKeys = target.padKeys })
     setPad(WhipLastInputIsPad())
     local me = mv
     CreateThread(function()
@@ -233,7 +241,7 @@ function OvMove.start(target, onExit)
             if pad ~= me.pad then setPad(pad) end
             -- Put away (OvMove.update): nothing moved or drawn, and the look still works
             if pad then
-                if not me.hidden then padFrame() end
+                if not me.hidden and me.target.padMove ~= false then padFrame() end
                 if WhipKeyPressed(nil, 202) then stop() break end   -- B, never LB + B
             else
                 local look = IsDisabledControlPressed(0, 25)

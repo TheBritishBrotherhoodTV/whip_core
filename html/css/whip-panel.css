@@ -2724,16 +2724,6 @@ button.wp-tally:hover { background: var(--ui-surface-hover); }
     font-size: var(--ui-fs-lg);
 }
 
-.cfg-row-path {
-    font-family: var(--ui-mono);
-    font-variant-numeric: tabular-nums;
-    font-size: var(--ui-fs-xs);
-    color: var(--ui-text-label);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
 .cfg-spacer { flex: 1; }
 
 .cfg-pill-dim { color: var(--ui-text-mid); background: rgba(255, 255, 255, 0.06); }
@@ -2818,6 +2808,161 @@ button.wp-tally:hover { background: var(--ui-surface-hover); }
 /* Direct children only: an axis box sits in a column (.cfg-axis), where a 120px basis is a height. */
 .cfg-row-compact .cfg-row-edit > .wp-input { min-width: 0; flex: 1 1 120px; }
 .cfg-row-compact .cfg-default { margin-left: 0; flex-basis: 100%; font-size: var(--ui-fs-xs); }
+
+/* ---- A settings page with a preview (Whip.configPage `preview`, html/js/wp/config.js) ----
+   The groups as tabs along the top, then the resource's own page beside the rows: drawn at 1920×1080 and scaled to
+   its box in one transform (--pv-k: the box's width over 1920), never zoom. */
+.cfg-pv-tabs { flex: none; align-items: center; gap: var(--ui-sp-4); }
+.cfg-pv-tablist { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: var(--ui-sp-1); }
+/* The page's search, moved from its list column into this row: the row's padding and line are its own. */
+.cfg-pv-tabs > .wp-toolbar { flex: 0 1 320px; padding: 0; border-bottom: none; }
+.cfg-pv-tabs > .wp-toolbar .wp-search { flex: 1 1 auto; min-width: 0; }
+.cfg-pv {
+    flex: 0 0 640px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-sp-4);
+    min-height: 0;
+    padding: var(--ui-sp-6) var(--ui-sp-6) var(--ui-sp-6) var(--ui-sp-7);
+    border-right: 1px solid var(--ui-border);
+}
+.cfg-pv-box {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius-pop);
+    background: var(--ui-surface-solid);
+}
+.cfg-pv-frame {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1920px;
+    height: 1080px;
+    border: 0;
+    transform-origin: 0 0;
+    transform: scale(var(--pv-k, 0.3));
+}
+.cfg-pv-place { min-height: 1.35em; font-size: var(--ui-fs-sm); font-weight: var(--ui-fw-semibold); color: var(--ui-text); }
+/* A row the preview brought up (a part clicked in it). */
+.cfg-lit { animation: cfgLit 1.2s var(--ui-ease) 1; }
+@keyframes cfgLit { from { background: var(--ui-accent-medium); } to { background: transparent; } }
+
+/* A table row's name: its place in the list (`rowLabel`: Dyno 1, Dyno 2) or a key of its own (`rowName`: a part). */
+.cfg-table td.cfg-cell-name { padding-right: var(--ui-sp-5); font-size: var(--ui-fs-sm); font-weight: var(--ui-fw-medium); color: var(--ui-text); white-space: nowrap; }
+.cfg-cell-united { display: flex; align-items: center; gap: var(--ui-sp-2); }
+
+/* ---- A checklist (widget 'checklist'): ticks by group, each group switched or marked as a whole ---- */
+.cfg-chk { display: flex; flex-direction: column; gap: var(--ui-sp-3); margin-top: var(--ui-sp-3); }
+.cfg-chk-tools { display: flex; align-items: center; gap: var(--ui-sp-3); }
+.cfg-chk-tools .wp-search { flex: 1 1 auto; }
+.cfg-chk-list {
+    max-height: 320px;
+    overflow-y: auto;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius-pop);
+    background: var(--ui-surface-subtle);
+}
+.cfg-chk-group + .cfg-chk-group { border-top: 1px solid var(--ui-border); }
+.cfg-chk-head { display: flex; align-items: center; gap: var(--ui-sp-3); padding: var(--ui-sp-2) var(--ui-sp-4); }
+.cfg-chk-gname {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--ui-sp-3);
+    padding: var(--ui-sp-2) 0;
+    background: none;
+    border: none;
+    color: var(--ui-text-mid);
+    font-family: var(--ui-font);
+    font-size: var(--ui-fs-md);
+    font-weight: var(--ui-fw-semibold);
+    text-align: left;
+    cursor: pointer;
+}
+.cfg-chk-group.open .cfg-chk-gname, .cfg-chk-gname:hover { color: var(--ui-text); }
+.cfg-chk-group.open .wp-group-caret { transform: rotate(90deg); }
+.cfg-chk-off .cfg-chk-gname > span:last-child { opacity: 0.55; text-decoration: line-through; }
+.cfg-chk-count { font-size: var(--ui-fs-xs); font-variant-numeric: tabular-nums; color: var(--ui-text-label); }
+.cfg-chk-mark {
+    padding: 2px var(--ui-sp-4);
+    background: transparent;
+    border: 1px solid var(--ui-border);
+    border-radius: 999px;
+    color: var(--ui-text-label);
+    font-family: var(--ui-font);
+    font-size: var(--ui-fs-xs);
+    cursor: pointer;
+}
+.cfg-chk-mark.on { color: var(--ui-warning); border-color: var(--ui-warning); background: var(--ui-warning-light); }
+.cfg-chk-body { padding-bottom: var(--ui-sp-2); }
+.cfg-chk-item {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-sp-3);
+    width: 100%;
+    padding: 3px var(--ui-sp-4) 3px 36px;
+    background: none;
+    border: none;
+    color: var(--ui-text);
+    font-family: var(--ui-font);
+    font-size: var(--ui-fs-sm);
+    text-align: left;
+    cursor: pointer;
+}
+/* Search results stand alone, not under a group's name. */
+.cfg-chk-list > .cfg-chk-item { padding-left: var(--ui-sp-4); }
+.cfg-chk-item:hover { background: var(--ui-surface-hover-strong); }
+.cfg-chk-box {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border: 1.5px solid var(--ui-text-label);
+    border-radius: 4px;
+    color: transparent;
+}
+.cfg-chk-box svg { width: 14px; height: 14px; }
+.cfg-chk-box.on { background: var(--ui-accent); border-color: var(--ui-accent); color: var(--ui-text); }
+.cfg-chk-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cfg-chk-note { font-size: var(--ui-fs-xs); font-variant-numeric: tabular-nums; color: var(--ui-text-mid); }
+.cfg-chk-out .cfg-chk-name { color: var(--ui-text-label); text-decoration: line-through; }
+
+/* ---- A record of slider ends (fields with `pair`): a line a slider, lowest to highest, and a bar of where that
+   sits between what may be set, the yellow mark at no change ---- */
+.cfg-ranges {
+    display: grid;
+    grid-template-columns: minmax(96px, auto) 96px auto 96px minmax(64px, auto) minmax(80px, 1fr);
+    align-items: center;
+    gap: var(--ui-sp-3);
+    margin-top: var(--ui-sp-3);
+}
+.cfg-range-label { font-size: var(--ui-fs-sm); font-weight: var(--ui-fw-semibold); color: var(--ui-text); }
+.cfg-range-to, .cfg-range-unit { font-size: var(--ui-fs-xs); color: var(--ui-text-label); }
+.cfg-ranges .wp-input.cfg-range-num {
+    width: 96px;
+    min-width: 0;
+    padding: var(--ui-sp-2) var(--ui-sp-3);
+    background: var(--ui-surface);
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius-slot);
+    color: var(--ui-text);
+    font-family: var(--ui-mono);
+    font-size: var(--ui-fs-sm);
+    font-variant-numeric: tabular-nums;
+    outline: none;
+}
+.cfg-ranges .wp-input.cfg-range-num:focus { border-color: var(--ui-ring); }
+.cfg-ranges .wp-input.cfg-range-edited { border-color: var(--ui-accent-medium); background: var(--ui-accent-subtle); }
+.cfg-range-bar { position: relative; height: 6px; border-radius: 3px; background: var(--ui-surface-hover-strong); }
+.cfg-range-bar i { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--ui-text-mid); }
+.cfg-range-bar b { position: absolute; top: -3px; width: 2px; height: 12px; margin-left: -1px; background: var(--ui-warning); }
+.cfg-range-err { grid-column: 1 / -1; font-size: var(--ui-fs-xs); color: var(--ui-error); }
+.cfg-range-err:empty { display: none; }
 
 /* A fixed setting's value, where the editor would be. */
 .cfg-fixed {

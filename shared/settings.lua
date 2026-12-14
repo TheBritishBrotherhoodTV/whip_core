@@ -327,7 +327,7 @@ end
 
 -- ---- The schema: what each setting is, and what it may be set to ----
 
-local pages = {}   -- [owner] = { owner, label, groups = { { id, label, settings = { entry } } } }
+local pages = {}   -- [owner] = { owner, label, preview?, groups = { { id, label, noPreview?, settings = { entry } } } }
 local index = {}   -- [owner][path] = entry
 
 --- Declare a page of settings. whip_core's is ConfigSchema (shared/config_schema.lua); a
@@ -808,7 +808,26 @@ local ENTRY_TYPES = {
 local ENTRY_PARTS = { list = 'item', records = 'fields', record = 'fields', enum = 'options' }
 -- What a list's entries may be: the panel edits a list as one line of text, with commas between.
 local LIST_ITEMS = { int = true, number = true, string = true, enum = true }
-local NUMBER_FIELDS = { 'min', 'max', 'step', 'maxLen', 'minItems', 'maxItems' }
+local NUMBER_FIELDS = { 'min', 'max', 'step', 'maxLen', 'minItems', 'maxItems', 'neutral' }
+
+--- What is wrong with a checklist (widget 'checklist', a list drawn as ticks), or nil. `listed` 'off' (default): a
+--- listed value is unticked; 'on': ticked. The ticks are `options`, or `choices` (asked of the server at each send),
+--- grouped in `choiceGroups`' order. `groupSwitch` and `groupMark` ({ path, label }) are other lists of the page: the
+--- groups switched off, and the groups marked.
+---@return string|nil
+local function badChecklist(e, where)
+    if e.type ~= 'list' then return where .. ': a checklist is a list' end
+    if e.listed ~= nil and e.listed ~= 'on' and e.listed ~= 'off' then return where .. ": listed is 'on' or 'off'" end
+    if e.options ~= nil and type(e.options) ~= 'table' then return where .. ': options is a list of { value, label }' end
+    if e.choiceGroups ~= nil and type(e.choiceGroups) ~= 'table' then
+        return where .. ': choiceGroups is a list of { value, label }'
+    end
+    if e.groupSwitch ~= nil and type(e.groupSwitch) ~= 'string' then return where .. ': groupSwitch is a setting\'s key' end
+    if e.groupMark ~= nil and (type(e.groupMark) ~= 'table' or type(e.groupMark.path) ~= 'string') then
+        return where .. ': groupMark is { path, label }'
+    end
+    return nil
+end
 
 --- What is wrong with a declared entry, all the way down (a list's item, a row's fields, a map's
 --- value), or nil: said when the page is declared, never as an error when an admin saves.
@@ -837,6 +856,14 @@ local function badEntry(e, where, depth)
         for i, o in ipairs(e.options) do
             if type(o) ~= 'table' or o.value == nil then return ('%s: option %d needs a value'):format(where, i) end
         end
+    end
+    if e.widget == 'checklist' then
+        local why = badChecklist(e, where)
+        if why then return why end
+    end
+    -- A slider's end, in a record of them (its fields' `pair` and `endOf`): the panel draws each pair as one line.
+    if e.pair ~= nil and (type(e.pair) ~= 'string' or (e.endOf ~= 'min' and e.endOf ~= 'max')) then
+        return where .. ": a slider's end has a pair (its name) and endOf ('min' or 'max')"
     end
     if e.type == 'list' then
         if type(e.item.type) ~= 'string' or not LIST_ITEMS[e.item.type] then
@@ -897,6 +924,13 @@ function Settings.register(owner, def, opts)
     end
     local label = def.label
     if type(label) ~= 'string' or label == '' or #label > 40 then return false, 'label: a name for the page, up to 40 letters' end
+    -- A page of the resource's own, shown beside its settings and told every value as it is edited
+    -- (html/js/wp/config.js, the preview): a path inside the resource.
+    local preview = def.preview
+    if preview ~= nil and (type(preview) ~= 'string' or #preview > 120 or not preview:match('^[%w_%-][%w_%-/%.]*%.html$')
+                           or preview:find('..', 1, true)) then
+        return false, 'preview: a page of the resource\'s own, like \'html/settings.html\''
+    end
     local groups = def.groups
     if groups == nil and type(def.settings) == 'table' then groups = { { label = label, settings = def.settings } } end
     if type(groups) ~= 'table' or #groups == 0 then return false, 'settings: a list of settings (or groups of them)' end
@@ -942,10 +976,12 @@ function Settings.register(owner, def, opts)
                 entry.label = type(e.label) == 'string' and e.label or key
                 -- A function crossing the export is a callable table; a plain copy would lose the call.
                 entry.cross = e.cross
+                entry.choices = e.choices
                 list[#list + 1] = entry
             end
         end
-        built[#built + 1] = { id = type(g.id) == 'string' and g.id or ('g' .. gi), label = type(g.label) == 'string' and g.label or label, settings = list }
+        built[#built + 1] = { id = type(g.id) == 'string' and g.id or ('g' .. gi), label = type(g.label) == 'string' and g.label or label,
+                              settings = list, noPreview = (g.preview == false) or nil }
     end
 
     -- Every default must pass its own check. One that doesn't is left off the page with the reason
@@ -976,7 +1012,16 @@ function Settings.register(owner, def, opts)
     if #pageGroups == 0 then return false, 'none of its settings has a default that passes its own check' end
     built = pageGroups
 
-    Settings.definePage(owner, label, built)
+    Settings.definePage(owner, label, built).preview = preview
+    -- A setting's choices are asked of its resource at each send to the panel, where they are known: the server
+    -- (server/settings.lua Settings.setChoices; a player's game sends the panel nothing).
+    if Settings.setChoices then
+        for _, g in ipairs(built) do
+            for _, e in ipairs(g.settings) do
+                if e.choices ~= nil then Settings.setChoices(e.path, e.choices, owner) end
+            end
+        end
+    end
 
     -- What was saved for it before it declared its page (the file at load; on the server, the
     -- database at start): kept only if it passes.

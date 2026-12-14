@@ -6775,6 +6775,24 @@ exports.whip_core:DeleteGarage('impound')</code></pre>
 if not ok then return false, why end
 exports.whip_core:SetVehicleGarage(vehicleId, garageKey)</code></pre>
 </div></div>
+
+<h3>A bay of your own</h3>
+
+<div class="export-card" id="showgroundbay" data-search="showgroundbay hidegroundbay ground bay floor marker spot drive in workshop wash icon wrench decal">
+<div class="export-header"><span class="export-name">ShowGroundBay(id, opts) · HideGroundBay(id)</span><span class="export-side side-client">CLIENT</span></div>
+<div class="export-body">
+  <p>Marks a place a car is driven to, such as a workshop floor or a wash, with a garage's <a href="#garages-helper">bay outline</a> and an icon. Drivers see it within <code>Config.GaragePositionHelper.showRange</code>, people on foot within <code>onFootRange</code>, and it lights once the car is in it and straight. Any car counts, and the garage switches (<code>enabled</code>, <code>requireStorable</code>) don't apply. The same id again moves it; it's removed when your resource stops.</p>
+  <table class="param-table"><tr><th>Param</th><th>Type</th><th>Description</th></tr>
+  <tr><td>id</td><td>string</td><td>Your name for the bay</td></tr>
+  <tr><td>opts.coords</td><td>vector3</td><td>Its middle, on the ground or up to 2 m above it (where you stand, from <em>Here</em>): it's laid on the ground under it</td></tr>
+  <tr><td>opts.heading</td><td>number?</td><td>The way a car in it faces, either way round. Default <code>coords.w</code>, else 0</td></tr>
+  <tr><td>opts.icon</td><td>string?</td><td><code>'garage'</code> (default) or <code>'wrench'</code></td></tr>
+  <tr><td>opts.radius</td><td>number?</td><td>Metres from its middle that count as in it, 0.5 to 10. Default <code>Config.GarageSpotRadius</code></td></tr></table>
+  <div class="return-info"><strong>Returns: </strong><code>true</code>, or <code>false, why</code>. <code>HideGroundBay</code> of one not shown answers <code>true</code>. Does not wait.</div>
+<pre><code class="lang-lua">Whip.register(function()
+    Whip.core:ShowGroundBay('floor', { coords = vector3(-336.2, -116.7, 38.7), heading = 272.0, icon = 'wrench', radius = 3.0 })
+end)</code></pre>
+</div></div>
 <h2 id="guide-jobs">Jobs</h2>
 <p class="lede">A job is a business with ranks, staff and a bank account. Players clock on and off; your resource declares the job and checks duty and permissions.</p>
 
@@ -9048,8 +9066,11 @@ end)</code></pre>
   <table class="param-table"><tr><th>Field</th><th>Type</th><th>Description</th></tr>
   <tr><td>at</td><td>table?</td><td><code>{ x, y, z, w? }</code>: the point as it is; its heading is kept. It always starts on the surface the camera looks at (left out, facing the player)</td></tr>
   <tr><td>model</td><td>string?</td><td>The ghost: a prop, or a ped with <code>ped = true</code> (it stands and turns). Default a small marker</td></tr>
+  <tr><td>parts</td><td>table?</td><td>Props that go with a prop ghost, for something made of several: <code>{ { model = 'my_ramp', x = 0, y = -2.4, z = 0, h = 0 }, … }</code>, each in the ghost's own space. One not on the server is left out. A part with <code>own = true</code>, an <code>id</code> and a <code>label</code> is placed apart: it starts where it belongs and stays put when the ghost moves; Tab (Y on a pad) moves the markers to it. The answer's <code>parts</code> holds where each stands, by id</td></tr>
+  <tr><td>partsAt</td><td>table?</td><td><code>{ [id] = { x, y, z, w } }</code>: where a part placed apart already stands</td></tr>
+  <tr><td>fly</td><td>boolean?</td><td>Placed from a free camera, as in noclip: the right mouse button held flies (WASD) and looks, and the cursor drags the markers the rest of the time. On a pad the sticks fly, X brings the ghost to where the camera looks, and the D-pad turns, raises and lowers it. The player stays where they stood</td></tr>
   <tr><td>label</td><td>string?</td><td>The bar's name for it</td></tr></table>
-  <div class="return-info"><strong>Returns: </strong><code>{ x, y, z, w }</code> (<code>w</code> its heading), or <code>false, why</code>: <code>'cancelled'</code>, <code>'busy'</code> or <code>'model'</code></div>
+  <div class="return-info"><strong>Returns: </strong><code>{ x, y, z, w, parts? }</code> (<code>w</code> its heading; <code>parts</code> the parts placed apart), or <code>false, why</code>: <code>'cancelled'</code>, <code>'busy'</code> or <code>'model'</code></div>
 <pre><code class="lang-lua">local spot = Whip.core:PlacePoint({ model = 's_f_y_shop_mid', ped = true, label = 'Shopkeeper' })
 if spot then TriggerServerEvent('mystore:server:clerk', spot.x, spot.y, spot.z, spot.w) end</code></pre>
 </div></div>
@@ -9775,7 +9796,8 @@ end</code></pre>
   <table class="param-table"><tr><th>Field</th><th>Type</th><th>Description</th></tr>
   <tr><td>label</td><td>string</td><td>The page's name in Settings</td></tr>
   <tr><td>settings</td><td>table</td><td>The <a href="#registersettings">entries</a>, in order; each <code>key</code> a path such as <code>'Tuning.EngineSwapPrice'</code></td></tr>
-  <tr><td>groups</td><td>table|nil</td><td>Instead of <code>settings</code>, for a long page: <code>{ { label = 'Prices', settings = { … } }, … }</code>, each a group on the left</td></tr>
+  <tr><td>groups</td><td>table|nil</td><td>Instead of <code>settings</code>, for a long page: <code>{ { label = 'Prices', settings = { … } }, … }</code>, each a group on the left. <code>preview = false</code> on a group shows its settings without the preview beside them</td></tr>
+  <tr><td>preview</td><td>string|nil</td><td>A page of your resource's own, such as <code>'html/settings.html'</code>, shown beside the settings while the page is open and told every value as it's edited. The groups become tabs along the top (<a href="#settings-preview">The preview</a>). List the file in your manifest's <code>files</code></td></tr>
   <tr><td>config</td><td>table|nil</td><td>The table the keys are in. Default <code>Config</code></td></tr></table>
   <div class="return-info"><strong>Returns: </strong><code>boolean</code>: <code>false</code> when <code>def</code> isn't a page (printed). whip_core's own refusal is printed when the page is declared</div>
 <pre><code class="lang-lua">-- settings.lua (shared_script, after config.lua)
@@ -9826,13 +9848,28 @@ end)</code></pre>
   <tr><td>sides</td><td>string|nil</td><td><code>'both'</code> (default), or <code>'server'</code>: never sent to players, for a key or password. Admins still see it</td></tr>
   <tr><td>cross</td><td>function|nil</td><td><code>function(get)</code>, run on the server when this setting is in a save; <code>get(key)</code> returns any setting as it will be saved. Return <code>true</code>, or <code>false, 'why'</code> to refuse. Give both entries of a two-setting rule the check</td></tr>
   <tr><td>here / limits</td><td>boolean / table</td><td><code>vec3</code>, <code>vec4</code>: a <em>Use where I stand</em> button, and <code>{ x = { min, max }, … }</code> per ranged axis</td></tr>
-  <tr><td>place</td><td>boolean / table</td><td><code>vec3</code>, <code>vec4</code>: a <em>Place</em> button: the panel steps aside and the point is placed in the world (<a href="#ui-placepoint"><code>PlacePoint</code></a>). <code>{ model = 's_f_y_shop_mid', ped = true }</code> picks the ghost</td></tr>
+  <tr><td>place</td><td>boolean / table</td><td><code>vec3</code>, <code>vec4</code>: a <em>Place</em> button: the panel steps aside and the point is placed in the world (<a href="#ui-placepoint"><code>PlacePoint</code></a>). <code>{ model = 's_f_y_shop_mid', ped = true }</code> picks the ghost; <code>parts</code> and <code>fly</code> as <code>PlacePoint</code> takes them. In a <code>records</code> row, a part placed apart goes into the row's field its <code>field</code> names (a nullable <code>vec4</code>; empty, the part stands where it belongs)</td></tr>
   <tr><td>item</td><td>table</td><td><code>list</code>: every entry's shape, as an entry with no <code>key</code>: <code>{ type = 'int', min = 1, max = 9 }</code>. <code>int</code>, <code>number</code>, <code>string</code> or <code>enum</code>, edited as one comma-separated line. For positions, use <code>records</code> with a <code>vec3</code> field</td></tr>
   <tr><td>fields</td><td>table</td><td><code>records</code>, a <code>map</code> of rows, or <code>record</code>: the fields, each an entry with a <code>key</code></td></tr>
-  <tr><td>widget / marker</td><td>string / table</td><td><code>widget = 'mapPoints'</code>: <code>records</code> with a <code>vec3</code> and a <code>string</code> field show as map icons, dragged to move, clicked to rename or remove, added where the admin stands. <code>marker = { sprite = 361, colour = 1, name = 'Gas Station' }</code>: the blip and a new row's name</td></tr>
+  <tr><td>widget / marker</td><td>string / table</td><td><code>widget = 'mapPoints'</code>: <code>records</code> with a <code>vec3</code> and a <code>string</code> field show as map icons, dragged to move, clicked to rename or remove, added where the admin stands. <code>marker = { sprite = 361, colour = 1, name = 'Gas Station' }</code>: the blip and a new row's name. <code>widget = 'checklist'</code>: a <code>list</code> shown as ticks (below)</td></tr>
+  <tr><td>listed / options / choices</td><td>string / table / function</td><td><code>widget = 'checklist'</code>: <code>listed = 'off'</code> (default) means a value in the list is unticked, <code>'on'</code> ticked. What can be ticked is <code>options</code>, <code>{ { value = 'adder', label = 'Adder', group = 7, note = '512 hp' }, … }</code>, or a <code>choices</code> function the server calls each time the page opens, returning the same, for a list your resource knows only then. Long lists get a search</td></tr>
+  <tr><td>choiceGroups / groupSwitch / groupMark</td><td>table / string / table</td><td><code>widget = 'checklist'</code>: <code>{ { value = 7, label = 'Super' }, … }</code> orders and names the groups a choice's <code>group</code> puts it in. <code>groupSwitch</code> is the key of another <code>list</code> setting on the page, of the groups switched off as a whole; <code>groupMark = { path = 'key', label = 'Sound only' }</code> another, of the groups marked with that label. Both are drawn in the checklist's row</td></tr>
+  <tr><td>pair / pairLabel / endOf / neutral</td><td>string / string / string / number</td><td>The fields of a <code>record</code> that are a slider's ends: each pair is one line, lowest to highest, with a bar between <code>min</code> and <code>max</code>. <code>pair</code> names the slider, <code>endOf</code> is <code>'min'</code> or <code>'max'</code>, <code>step</code> its step and <code>neutral</code> its no-change value, marked on the bar. Check the pair with <code>cross</code></td></tr>
   <tr><td>each</td><td>table</td><td><code>map</code> of single values: each value's shape, e.g. <code>{ type = 'string', maxLen = 20 }</code></td></tr>
   <tr><td>minItems / maxItems / unique</td><td>number / string</td><td>How many entries or rows (a <code>map</code> takes <code>maxItems</code> only), and for <code>records</code> a field no two rows share. Set them equal to fix a table's rows</td></tr>
+  <tr><td>rowLabel / rowName / addLabel / addPlaces</td><td>string / string / string / boolean</td><td><code>records</code>: <code>rowLabel = 'Dyno'</code> names each row by its place in the list (Dyno 1, Dyno 2); <code>rowName = 'name'</code> names it by that key of the row, shown and not edited (a price list's parts); <code>addLabel</code> is the Add button's words, and <code>addPlaces = true</code> places a new row in the world straight away, by its first field with <code>place</code>: the row goes again if that is cancelled</td></tr>
   <tr><td>keyKind / keyPattern / keyWhy</td><td>string|nil</td><td><code>map</code>: <code>keyKind = 'hash'</code> takes a model name and keeps its hash (as <code>GetEntityModel</code> returns). <code>'number'</code> keeps a digits-only key as a number (a mod slot, a wheel type). Name keys are checked against <code>keyPattern</code></td></tr></table>
+
+<h3 id="settings-preview">The preview</h3>
+<p>With <code>preview</code>, your page shows a screen of your own beside its settings, drawn at 1920×1080 and scaled down, while the page is open. It gets every value as the admin edits it, saved or not, so the screen shows a change before Apply. It's made when the page opens and removed when it closes.</p>
+<p>When your page has loaded, the panel posts it <code>{ whipSettings: 'port' }</code> with a <code>MessagePort</code> in the message's <code>ports</code>. Everything after goes over that port: listen with <code>port.onmessage</code>, and answer with <code>port.postMessage(msg)</code>. A port posted again (your page loaded again) replaces the old one.</p>
+  <table class="param-table"><tr><th>Message</th><th>Way</th><th>Description</th></tr>
+  <tr><td><code>{ whipSettings: 'ready' }</code></td><td>to the panel</td><td>Send once you listen on the port. Nothing is sent to you before it</td></tr>
+  <tr><td><code>{ whipSettings: 'values', values, choices }</code></td><td>from the panel</td><td><code>values</code>: every setting of the page by key, as it stands now. <code>choices</code> (with the first only): each <code>choices</code> setting's list, by key</td></tr>
+  <tr><td><code>{ whipSettings: 'at', path, row, group }</code></td><td>from the panel</td><td>The admin is pointing at that setting (and that row of a table, from 0): show where it is. A group just opened comes as its <code>group</code> id with no <code>path</code>: give your groups an <code>id</code> to know them by</td></tr>
+  <tr><td><code>{ whipSettings: 'place', text }</code></td><td>to the panel</td><td>Words for where your screen is now, shown under it</td></tr>
+  <tr><td><code>{ whipSettings: 'show', path, row }</code></td><td>to the panel</td><td>The admin clicked something of yours: its setting's group comes up, the row lit</td></tr></table>
+<div class="info-box tip"><strong>Your screen in preview mode.</strong> Reuse your real page by loading it through a file of its own that catches its <code>fetch</code> calls to your resource before your scripts run, and feeds it sample data built from the values. whip_autos's <code>html/settings.html</code> does this with its shop.</div>
 
 <h3 id="player-settings">Each player's own settings</h3>
 <p>A choice each player makes for their own screen (volume, units, shown or hidden) goes on the pause menu's <strong>Server Settings</strong> page, as a row of yours. Your resource stores the value (its own KVP, on the player's PC); the page calls your <code>get</code> and <code>set</code>. The row goes when your resource stops and comes back when whip_core restarts.</p>
@@ -10785,9 +10822,9 @@ end</code></pre>
 <h3>A settings page, and what's worked out from it</h3>
 <p><code>shared/settings.lua</code> puts the prices, power and slider ranges on a page in /whip (<a href="#config-page"><code>Whip.configPage</code></a>), written into <code>Config</code> when saved. A lookup built from <code>Config</code> is rebuilt in place with <code>Whip.onConfigChanged</code>, so every file holding it sees the change.</p>
 <pre><code class="lang-lua">-- shared/shop.lua
-local function buildServices() refill(SHOP_SERVICES, Config.Services, function(t, _, x) t[x.id] = true end) end
-buildServices()
-Whip.onConfigChanged('Services', buildServices)</code></pre>
+local function buildPaintProps() refill(SHOP_PAINT_PROP, Config.PaintTargets, function(t, _, x) t[x.id] = x.prop end) end
+buildPaintProps()
+Whip.onConfigChanged('PaintTargets', buildPaintProps)</code></pre>
 
 <h3>A page of its own</h3>
 <p>The shop is whip_autos' own NUI page. <code>nui_callback_strict_mode 'true'</code> lets only that page call its callbacks (the purchase spends money), and every callback replies, even on an error, or the page's fetch hangs (<code>cb</code>, <code>client/ui.lua</code>). <a href="#whip-padscreen"><code>Whip.padScreen</code></a> gives it a controller and cursor, and <code>SetScreenOpen</code> stands WHIP's HUD down while it's up.</p>

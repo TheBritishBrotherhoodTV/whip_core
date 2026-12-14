@@ -680,11 +680,12 @@ function whip_core:PlaceObject(model, opts) end
 
 --- A point placed in the world with the object viewer's markers: a ghost where the camera looks (opts.at's heading), the
 --- centre dot dragged over the world, the arrows along X / Y / Z, the ring to turn it; Place (A) takes it, Esc (B)
---- leaves it.
+--- leaves it. `parts` are props with a prop ghost, in its space: fixed to it, or with `own` placed apart (Tab / Y moves
+--- the markers to it; answered in `parts` by id); `fly` places it from a free camera, as noclip.
 ---
 ---     local spot = exports.whip_core:PlacePoint({ model = 's_f_y_shop_mid', ped = true, label = 'Shopkeeper' })
----@param opts? { at?: { x: number, y: number, z: number, w?: number }, model?: string, ped?: boolean, label?: string }
----@return { x: number, y: number, z: number, w: number }|false point
+---@param opts? { at?: { x: number, y: number, z: number, w?: number }, model?: string, ped?: boolean, parts?: { model: string, x?: number, y?: number, z?: number, h?: number, id?: string, own?: boolean, label?: string }[], partsAt?: table<string, { x: number, y: number, z: number, w: number }>, fly?: boolean, label?: string }
+---@return { x: number, y: number, z: number, w: number, parts?: table<string, { x: number, y: number, z: number, w: number }> }|false point
 ---@return 'cancelled'|'busy'|'model'|nil why
 ---@async
 function whip_core:PlacePoint(opts) end
@@ -1034,6 +1035,20 @@ function whip_core:PlayPress(target, opts) end
 --- INTERNAL (DEAD-1): used by the /garagehelper tuner and by whip_test — a test hook, not a satellite API.
 ---@return GarageHelperStatus
 function whip_core:GetGarageHelperStatus() end
+
+--- Lay a garage-style bay on the ground where a car is driven to (a workshop floor, a wash): shown to drivers near it,
+--- lit once their car is in it and straight. The same id again moves it; it goes when your resource stops.
+---@param id string Your name for the bay
+---@param opts { coords: vector3|vector4, heading?: number, icon?: 'garage'|'wrench', radius?: number } coords: its middle, laid on the ground under it; heading: else coords.w; radius: metres from the middle that count as in it
+---@return boolean ok
+---@return string|nil why
+function whip_core:ShowGroundBay(id, opts) end
+
+--- Take a bay of yours off the ground (ShowGroundBay). One not shown is already gone.
+---@param id string
+---@return boolean ok
+---@return string|nil why
+function whip_core:HideGroundBay(id) end
 
 -- ============================================
 -- Vehicles

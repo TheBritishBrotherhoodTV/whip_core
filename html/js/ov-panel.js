@@ -571,9 +571,11 @@ function drawMove() {
     bar.classList.add('open');
     // The keys as the Director shows them: a white keycap, or the pad's own button picture.
     const pad = (n) => `<img class="ov-pad" src="img/pad/${n}.svg" alt="${n.toUpperCase()}">`;
-    // The caller's own keys (the hand editor's), else Move's. With its own Done (PlacePoint's Place), Esc and B leave
-    // without it, and A on a pad is that button.
-    const keys = move.keys
+    // The caller's own keys (the hand editor's), else Move's; on a pad, the caller's pad keys first (PlacePoint flying).
+    // With its own Done (PlacePoint's Place), Esc and B leave without it, and A on a pad is that button.
+    const keys = move.pad && move.padKeys
+        ? move.padKeys.map((k) => `<span>${k.pads.map(pad).join('')} ${e(k.text)}</span>`).join('')
+        : move.keys
         ? move.keys.map((k) => `<span><kbd>${e(k.key)}</kbd> ${e(k.text)}</span>`).join('')
         : move.pad
         ? `<span>${pad('ls')} move</span><span>${pad('lt')}${pad('rt')} down / up</span><span>${pad('dpad')} turn</span>`
@@ -605,9 +607,15 @@ bar.addEventListener('click', (ev) => {
 
 NuiRouter.register('ovMoveStart', (d) => {
     const text = (v) => (typeof v === 'string' && v !== '' ? v : null);
+    // A pad key names the pictures it shows: only button names (img/pad/<name>.svg), never anything else in the src.
+    const padKeys = Array.isArray(d.padKeys) ? d.padKeys.map((k) => ({
+        pads: (Array.isArray(k.pads) ? k.pads : [k.pad]).filter((n) => typeof n === 'string' && /^[a-z_]{1,12}$/.test(n)),
+        text: typeof k.text === 'string' ? k.text : '',
+    })).filter((k) => k.pads.length) : [];
     move = { name: d.name, mode: 'move', pad: false, tilt: d.tilt === true,
              caption: text(d.caption), doneText: text(d.doneText),
-             keys: Array.isArray(d.keys) && d.keys.length ? d.keys : null };
+             keys: Array.isArray(d.keys) && d.keys.length ? d.keys : null,
+             padKeys: padKeys.length ? padKeys : null };
     FurnishGizmo.route({ move: 'ovMoveTo', dragTo: 'ovMoveDragTo', end: 'ovMoveEnd', click: 'ovMoveClick' });
     FurnishGizmo.reset();
     if (furnisher) furnisher.classList.add('fz-solo');
