@@ -40,6 +40,9 @@ let users = [];
 let selectedUserId = null;
 let selectedSession = 0;     // which of the selected account's sessions (its server id), 0 when offline
 let detail = null;           // the selected user's full detail payload, or null
+
+/** The viewer is a moderator, not a full admin (server/devtools.lua, MODERATE): only moderation shows. */
+const modOnly = () => !!(detail && detail.moderatorOnly);
 let filter = 'all';          // 'all' | 'online' | 'banned'
 let search = '';
 let inlineForm = null;       // null | 'kick' | 'tempban' | 'permaban' | 'note' | 'selectchar'
@@ -541,7 +544,9 @@ function renderNotes(notes) {
         els.notesWrap.appendChild(WP.empty('No notes'));
         return;
     }
-    if (notes.length > 1) els.notesWrap.appendChild(notePicks.bar());
+    // Deleting a note is the full admins': a moderator's page shows them without the picks and the ×.
+    const mayDelete = !modOnly();
+    if (notes.length > 1 && mayDelete) els.notesWrap.appendChild(notePicks.bar());
     for (const note of notes) {
         const row = WP.el('div', 'wp-feed-row');
         if (noteDeletes.has(Number(note.noteId))) {
@@ -551,16 +556,18 @@ function renderNotes(notes) {
             undo.dataset.id = note.noteId;
             row.appendChild(undo);
         } else {
-            if (notes.length > 1) row.appendChild(notePicks.box(note.noteId));
+            if (notes.length > 1 && mayDelete) row.appendChild(notePicks.box(note.noteId));
             row.appendChild(WP.el('span', 'wp-info-label', note.createdByName || 'Unknown'));
             row.appendChild(WP.el('span', 'wp-info-value-mono', dateTime(note.createdAt, 'N/A')));
             row.appendChild(WP.el('span', null, note.note || ''));
             row.appendChild(WP.el('span', 'wp-actions-split'));
-            const del = WP.btn('', 'pmgNoteDelete', 'ghost wp-btn-sm');
-            del.innerHTML = uiIcon('close');
-            del.dataset.id = note.noteId;
-            del.setAttribute('aria-label', 'Delete this note');
-            row.appendChild(del);
+            if (mayDelete) {
+                const del = WP.btn('', 'pmgNoteDelete', 'ghost wp-btn-sm');
+                del.innerHTML = uiIcon('close');
+                del.dataset.id = note.noteId;
+                del.setAttribute('aria-label', 'Delete this note');
+                row.appendChild(del);
+            }
         }
         els.notesWrap.appendChild(row);
     }
@@ -816,8 +823,12 @@ function renderDetail() {
     say(els.btnDevtools, u.devtools === 'temporary' ? 'Take /whip back now' : 'Until the server restarts');
     els.btnKick.disabled = !online;
     say(els.btnKick, online ? 'Drop them, with a reason' : 'Offline');
-    say(els.btnTempBan, 'Out for a set time');
+    say(els.btnTempBan, u.moderatorOnly && u.moderatorMaxBanDays
+        ? 'Out for up to ' + u.moderatorMaxBanDays + ' day' + (u.moderatorMaxBanDays === 1 ? '' : 's') : 'Out for a set time');
     say(els.btnPermaBan, 'Out until someone unbans them');
+    // A moderator's page: moderation only. The server refuses the rest regardless.
+    for (const b of [els.btnKill, els.btnInventory, els.btnPermaBan]) b.style.display = u.moderatorOnly ? 'none' : '';
+    els.permsGroup.style.display = u.moderatorOnly ? 'none' : '';
 
     // -- Identifiers --
     els.identGrid.innerHTML = '';
@@ -855,19 +866,21 @@ function renderDetail() {
             tr.appendChild(td(c.dob || ''));
             tr.appendChild(td(money(c.cash), 'wp-td-num'));
             tr.appendChild(td(c.lastPlayed ? ago(c.lastPlayed) : ''));
-            // Rename: the name only; the character ID (and all they own) stays.
+            // Rename: the name only; the character ID (and all they own) stays. Not on a moderator's page.
             const act = WP.el('td');
-            const rb = WP.btn('Rename', 'pmgRename', 'ghost wp-btn-sm');
-            rb.dataset.id = c.charId;
-            act.appendChild(rb);
+            if (!u.moderatorOnly) {
+                const rb = WP.btn('Rename', 'pmgRename', 'ghost wp-btn-sm');
+                rb.dataset.id = c.charId;
+                act.appendChild(rb);
+            }
             tr.appendChild(act);
             tbody.appendChild(tr);
         }
     }
 
     // -- Current Stats (online only: stats live in their game session; the whole group hides offline) --
-    els.statsGroup.style.display = u.online ? '' : 'none';
-    if (u.online) renderStats(u);
+    els.statsGroup.style.display = u.online && !u.moderatorOnly ? '' : 'none';
+    if (u.online && !u.moderatorOnly) renderStats(u);
     // Where they are: on the map beside the picture (online only).
     showPlace(u, u.online ? u.position : null, Date.now());
 
@@ -1278,6 +1291,7 @@ WhipPanel.registerSection({
 
         // The permissions resources declare (a seller's staff role): given to the account, kept across restarts.
         const gPerms = WP.group('permissions', 'Permissions', false);
+        els.permsGroup = gPerms.root;
         els.permsWrap = WP.el('div');
         gPerms.body.appendChild(els.permsWrap);
         els.detailBody.appendChild(gPerms.root);

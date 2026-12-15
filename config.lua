@@ -1443,6 +1443,14 @@ Config.ThrowKnockdown = {
 
 Config.ActivityLogDays = 30    -- How long player/item timelines are kept before pruning at boot
 
+-- Moderators: accounts an admin gives the Moderator permission (the Player Manager's Permissions group). They open
+-- /whip on the Player Manager only, and may kick, ban for a while, unban, add notes, teleport to, bring, revive and
+-- heal players: never anyone with dev tools or another moderator.
+--   MaxBanDays   the longest ban a moderator may place (days); they cannot ban for good
+Config.Moderators = {
+    MaxBanDays = 7,
+}
+
 -- Player Manager: two game clients on one PC share a license, so whip sees one account with two characters in.
 -- true: the Player Manager warns too ("2 SESSIONS" on the rows, "ALSO IN: name #id" on the player's page).
 -- false: no warning.

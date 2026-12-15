@@ -9,6 +9,21 @@
 -- Player Manager (Admin Tool)
 -- ============================================
 
+-- MODERATORS. The Player Manager's moderation (the list, a player's page and activity log, notes, kick, timed bans,
+-- unban, teleport to, bring, revive, heal, a picture of their game) is gated on the `admin.moderate` permission
+-- (server/permissions.lua), which full admins hold with developer mode on and an admin can give any account from the
+-- page's Permissions group. Everything else on the page (stats, rename, permissions, dev tools, kill, the inventory,
+-- deleting notes) stays the full admins'. A moderator ranks below every admin (Who may act on whom, below).
+local MODERATE = 'admin.moderate'
+
+--- Is this viewer a moderator and not a full admin? Decides what their page shows (detail.moderatorOnly).
+---@param src number|nil
+---@return boolean
+local function moderatorOnly(src)
+    if not src or src == 0 or IsPlayerAceAllowed(src, 'whip.devtools') then return false end
+    return Permissions.has(src, MODERATE)
+end
+
 --- The ban and admin-note tables. A function, so start-up builds them in its ordered list
 --- (player_lifecycle.lua).
 ---@return boolean ok
@@ -316,6 +331,9 @@ local function pmGetUserDetail(userId, viewer, session)
         devtools = devtoolsStatus(user, onlineSource),
         devtoolsBy = user.license and tempDevtools[user.license] and tempDevtools[user.license].by or nil,
         canGiveDevtools = viewer ~= nil and isPermanentAdmin(viewer),
+        -- The page hides what only full admins may do (MODERATE, above); the server refuses it regardless.
+        moderatorOnly = moderatorOnly(viewer),
+        moderatorMaxBanDays = moderatorOnly(viewer) and (tonumber((Config.Moderators or {}).MaxBanDays) or 7) or nil,
     }
 end
 
@@ -331,9 +349,14 @@ function BroadcastPlayerManagerList()
     if next(DevTools.viewers.pmgr) == nil then return end
     local users = pmGetAllUsers()
     -- plmRefresh, NOT pmRefresh: the Phone Manager owns pmRefresh (see plmClosed).
-    DevTools.eachViewer(DevTools.viewers.pmgr, function(src)   -- still allowed
-        TriggerClientEvent('whip_core:client:plmRefresh', src, { users = users })
-    end)
+    -- Still allowed: a moderator's view is a permission, not the ACE DevTools.eachViewer asks.
+    for src in pairs(DevTools.viewers.pmgr) do
+        if Permissions.has(src, MODERATE) then
+            TriggerClientEvent('whip_core:client:plmRefresh', src, { users = users })
+        else
+            DevTools.viewers.pmgr[src] = nil
+        end
+    end
 end
 
 --- [viewer source] = { userId, session }: the session each admin's pane shows, so a pane pushed after a
@@ -355,7 +378,7 @@ end
 -- re-registers (harmless, the set is idempotent). Every whip_core callback name starts 'whip_core:'
 -- (the reserved prefix).
 SecureCallback('whip_core:pmGetAllUsers', {
-    ace       = 'whip.devtools',
+    permission = MODERATE, whileDead = true,
     -- Generous on purpose: the page renders a nil answer as an EMPTY LIST, so a rate-limited refresh
     -- would look like the server has no users.
     rateLimit = 250,
@@ -369,7 +392,7 @@ end)
 -- clamped onto another user ('id' accepts a numeric string, which JavaScript often sends).
 -- `session` is only which of the account's characters in to show (0: its first), never acted on.
 SecureCallback('whip_core:pmGetUserDetail', {
-    ace       = 'whip.devtools',
+    permission = MODERATE, whileDead = true,
     -- Burst room for the same reason as pmGetAllUsers above: a rejected detail fetch leaves
     -- the PREVIOUS user's pane on screen next to the newly selected row.
     rateLimit = 100,
@@ -383,7 +406,7 @@ end)
 -- Activity log, player timeline: every logged action across ALL of a user's characters,
 -- newest first, paged backward with beforeId. Generous limit, as pmGetAllUsers.
 SecureCallback('whip_core:alPlayer', {
-    ace       = 'whip.devtools',
+    permission = MODERATE, whileDead = true,
     rateLimit = 200,
     burst     = 5,
     -- userId is an address ('id'). beforeId stays 'any': it is an optional paging cursor, absent
@@ -534,9 +557,10 @@ end)
 --
 -- Nobody kicks or bans someone of their own rank or above, nor lifts a ban that someone above them placed. The ranks:
 -- an admin from server.cfg ('permanent'), someone given dev tools from the panel until the restart ('temporary'),
--- everyone else (nil). An owner kicked or banned from the panel could be locked out of their own server.
+-- a moderator (the admin.moderate permission, MODERATE), everyone else (nil). An owner kicked or banned from the
+-- panel could be locked out of their own server.
 
-local RANK = { temporary = 1, permanent = 2 }
+local RANK = { moderator = 1, temporary = 2, permanent = 3 }
 
 ---@return string|nil
 local function higherRank(a, b) return (RANK[b] or 0) > (RANK[a] or 0) and b or a end
@@ -548,7 +572,9 @@ local function outranks(actor, target) return (RANK[actor] or 0) > (RANK[target]
 ---@param src number
 ---@return string|nil
 local function rankOfSource(src)
-    if not IsPlayerAceAllowed(src, 'whip.devtools') then return nil end
+    if not IsPlayerAceAllowed(src, 'whip.devtools') then
+        return Permissions.has(src, MODERATE) and 'moderator' or nil
+    end
     return DevTools.isTemporary(src) and 'temporary' or 'permanent'
 end
 
@@ -562,6 +588,7 @@ local function accountRank(account)
     for _, src in ipairs(sessionsOf(account.userId)) do
         if Sanitize.player(src) then rank = higherRank(rank, devtoolsStatus(account, src)) end
     end
+    if not rank and Permissions.accountHas(account.userId, MODERATE) then rank = 'moderator' end
     return rank
 end
 
@@ -691,6 +718,7 @@ function DevTools.kick(source, targetSource, reason)
     if source ~= 0 and not outranks(rankOfSource(source), theirs) then
         return false, theirs == 'permanent' and 'They are an admin in server.cfg: they cannot be kicked from the panel'
             or theirs == 'temporary' and 'Only an admin from server.cfg can kick someone who has dev tools'
+            or theirs == 'moderator' and 'Only an admin can kick a moderator'
             or 'You cannot kick yourself'
     end
     local admin = Players[source]
@@ -723,7 +751,7 @@ end
 -- that slot). 'id' rejects instead. Same on pmTeleportTo and pmBringPlayer below.
 SecureEvent('whip_core:server:pmKick', {
     rateLimit = 2000,
-    ace = 'whip.devtools',
+    permission = MODERATE, whileDead = true,   -- moderators too (MODERATE, top of file)
     params = { {'targetSource', 'id'}, {'reason', 'string', 200, 'Kicked by admin'} },
 }, function(source, _, targetSource, reason)
     return DevTools.kick(source, targetSource, reason)
@@ -760,7 +788,7 @@ end
 -- Ban player
 SecureEvent('whip_core:server:pmBan', {
     rateLimit = 2000,
-    ace = 'whip.devtools',
+    permission = MODERATE, whileDead = true,   -- moderators too (MODERATE, top of file)
     -- Permanent is said, not inferred from "0 seconds" (where a broken duration would land).
     params = { {'userId', 'id'}, {'reason', 'string', 500, 'No reason provided'},
                {'durationSeconds', 'int', 0, 999999999, 0}, {'permanent', 'bool', false} },
@@ -787,6 +815,17 @@ SecureEvent('whip_core:server:pmBan', {
     end
     if rank == 'temporary' and not isPermanentAdmin(source) then
         return false, 'Only an admin from server.cfg can ban someone who has dev tools'
+    end
+    if rank == 'moderator' and not outranks(rankOfSource(source), 'moderator') then
+        return false, 'Only an admin can ban a moderator'
+    end
+    -- A moderator's bans are timed, and no longer than Config.Moderators.MaxBanDays.
+    if rankOfSource(source) == 'moderator' then
+        local maxDays = tonumber((Config.Moderators or {}).MaxBanDays) or 7
+        if durationSeconds <= 0 then return false, 'Moderators can only place timed bans' end
+        if durationSeconds > maxDays * 86400 then
+            return false, ('Moderators can ban for %d day%s at most'):format(maxDays, maxDays == 1 and '' or 's')
+        end
     end
 
     local expiresAt = nil
@@ -834,7 +873,7 @@ end)
 -- this user" is its own case. Ids are rejected rather than clamped ('id').
 SecureEvent('whip_core:server:pmUnban', {
     rateLimit = 2000,
-    ace = 'whip.devtools',
+    permission = MODERATE, whileDead = true,   -- moderators too (MODERATE, top of file)
     params = { {'banId', 'id', 0}, {'userId', 'id', 0} },   -- 0 = not given
 }, function(source, player, banId, userId)
     -- Not a ban that someone above this admin placed (Who may act on whom). The placer is the account behind the
@@ -912,7 +951,7 @@ end)
 -- Add note
 SecureEvent('whip_core:server:pmAddNote', {
     rateLimit = 1000,
-    ace = 'whip.devtools',
+    permission = MODERATE, whileDead = true,   -- moderators too (MODERATE, top of file)
     params = { {'userId', 'id'}, {'note', 'string', 2000, ''} },
 }, function(source, player, userId, note)
     if note == '' then return end
@@ -1038,7 +1077,7 @@ end
 -- Teleport admin to player: DevTools.goToPlayer, as /tp <id> and /tpto <id>.
 SecureEvent('whip_core:server:pmTeleportTo', {
     rateLimit = 1000,
-    ace = 'whip.devtools',
+    permission = MODERATE, whileDead = true,   -- moderators too (MODERATE, top of file)
     params = { {'targetSource', 'id'} },  -- reject-don't-clamp: see pmKick
 }, function(source, _, targetSource)
     local ok, msg = DevTools.goToPlayer(source, targetSource)
@@ -1048,21 +1087,25 @@ end)
 -- Bring player to admin
 SecureEvent('whip_core:server:pmBringPlayer', {
     rateLimit = 1000,
-    ace = 'whip.devtools',
+    permission = MODERATE, whileDead = true,   -- moderators too (MODERATE, top of file)
     params = { {'targetSource', 'id'} },  -- reject-don't-clamp: see pmKick
 }, function(source, _, targetSource)
     return DevTools.bring(source, targetSource)
 end)
 
 -- Revive, Heal and Kill on their page: DevTools.revive, DevTools.heal and DevTools.kill (Revive, heal and kill, above).
+-- Revive and Heal are moderation too; Kill stays the full admins'.
 for event, act in pairs({
     ['whip_core:server:pmRevive'] = DevTools.revive,
     ['whip_core:server:pmHeal']   = DevTools.heal,
     ['whip_core:server:pmKill']   = DevTools.kill,
 }) do
+    local moderation = event ~= 'whip_core:server:pmKill'
     SecureEvent(event, {
         rateLimit = 1000,
-        ace = 'whip.devtools',
+        ace = not moderation and 'whip.devtools' or nil,
+        permission = moderation and MODERATE or nil,
+        whileDead = moderation or nil,
         params = { {'targetSource', 'id'} },  -- reject-don't-clamp: see pmKick
     }, function(source, _, targetSource)
         local ok, msg = act(source, targetSource)
@@ -1082,7 +1125,7 @@ SecureEvent('whip_core:server:pmShot', {
     -- Opening a player's page asks, so going down the list asks often (the page waits a moment first).
     rateLimit = 250,
     burst = 4,
-    ace = 'whip.devtools',
+    permission = MODERATE, whileDead = true,
     params = { {'targetSource', 'id'} },  -- reject-don't-clamp: see pmKick
 }, function(source, player, targetSource)
     local waiting = pmShooting[targetSource]

@@ -12612,7 +12612,7 @@ end</code></pre>
 <pre><code class="lang-cfg">add_ace identifier.license:xxxx whip.devtools allow</code></pre>
 <p>To give someone the tools until the restart, see <a href="#pm-devtools">Dev tools until the restart</a>.</p>
 <h2 id="guide-playermanager">Player Manager</h2>
-<p class="lede">Every player who has joined, online or not (the 1,000 most recently seen accounts). Open it in <code>/whip</code> → Players → <strong>Player Manager</strong>; it needs <code>whip.devtools</code>, checked again on the server for every action.</p>
+<p class="lede">Every player who has joined, online or not (the 1,000 most recently seen accounts). Open it in <code>/whip</code> → Players → <strong>Player Manager</strong>; it needs <code>whip.devtools</code>, or the <a href="#pm-moderators">Moderator</a> permission for its moderation, checked again on the server for every action.</p>
 
 <h3>Finding and managing a player</h3>
 <p>Filter by <strong>All</strong>, <strong>Online</strong> or <strong>Banned</strong>, and search by player name, licence or character name. A player's page has:</p>
@@ -12644,6 +12644,10 @@ Expires: 2026-03-18 22:30:00 PDT
 
 Ban ID: #1</code></pre>
 <p>A permanent ban says "This ban is permanent" instead. The time zone is the server's.</p>
+
+<h3 id="pm-moderators">Moderators</h3>
+<p>A moderator is staff below an admin: give an account the <strong>Moderator</strong> permission (<code>admin.moderate</code>) in its page's Permissions group. It lasts across restarts and needs no ACE or developer mode. A moderator's <code>/whip</code> opens on the Player Manager only, where they can see every player, their characters, vehicles, jobs, bans, notes and activity, and can <strong>Kick</strong>, <strong>Temp Ban</strong> (for up to <code>Config.Moderators.MaxBanDays</code>, 7 by default), <strong>Unban</strong> bans a moderator could have placed, <strong>Add Note</strong>, <strong>Teleport To</strong>, <strong>Bring Here</strong>, <strong>Revive</strong>, <strong>Heal</strong> and <strong>Capture Player's Game</strong>.</p>
+<p>Everything else on the page stays with full admins: Perma Ban, Kill, Open Inventory, Current Stats, Rename, deleting notes, Permissions and Give Dev Tools. Their page hides these, and the server refuses them regardless. A moderator can't kick or ban an admin, someone with dev tools, another moderator, or an account that shares an identifier with one of them. Full admins hold the permission already while developer mode is on.</p>
 
 <h3 id="pm-devtools">Dev tools until the restart</h3>
 <p><strong>Give Dev Tools</strong> adds the player's licence to the <code>group.whip_devtools</code> ACE group. FiveM doesn't save a group added at runtime, so a restart, or stopping whip_core, removes it. Only a permanent admin can give it, each grant writes an admin note, and a temporary admin can't grant saved rights (such as Director access).</p>

@@ -347,6 +347,16 @@ Permissions.register(CORE, 'director.live', {
 })
 
 -- ============================================
+-- whip's own: moderators (server/devtools.lua, the Player Manager)
+-- ============================================
+--
+-- Below a full admin: the Player Manager's moderation and nothing else. Only full admins give it.
+Permissions.register(CORE, 'admin.moderate', {
+    label = 'Moderator',
+    description = 'The Player Manager: see players, their notes, bans and activity; kick, timed bans (Config.Moderators.MaxBanDays), unban, add notes, teleport to, bring, revive and heal. Never anyone with dev tools or another moderator',
+})
+
+-- ============================================
 -- The /whip panel: which sections a player may open
 -- ============================================
 --
@@ -361,6 +371,7 @@ Permissions.panelSections = {
     directorRuns      = 'director.build',
     directorAccess    = 'director.admin',
     directorLive      = 'director.live',
+    playerManager     = 'admin.moderate',
 }
 
 --- The sections `src` may open: 'all', a list of section ids, or nil (none).
