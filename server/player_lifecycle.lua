@@ -326,6 +326,18 @@ local function processConnection(source, name, deferrals)
         'SELECT * FROM `bans` WHERE `active` = 1 AND (`license` = ? OR `steam` = ? OR `discord` = ? OR `fivem` = ?) AND (`expiresAt` IS NULL OR `expiresAt` > NOW()) ORDER BY `bannedAt` DESC LIMIT 1',
         { ids.license, ids.steam, ids.discord, ids.fivem }
     )
+    -- And by machine (BanTokens, server/devtools.lua): a fresh account on a banned machine. Never an admin from
+    -- server.cfg: a token names a machine, which they may share with the player banned.
+    local tokens = BanTokens.of(source)
+    if not banRow then
+        local tokenBan = BanTokens.findBan(tokens)
+        if tokenBan and IsPlayerAceAllowed(source, 'whip.devtools') then
+            print(('[whip_core:admin] %s shares a machine with ban #%d, let in as an admin'):format(name, tokenBan.banId))
+        elseif tokenBan then
+            print(('[whip_core:admin] %s refused: their machine is on ban #%d (license %s)'):format(name, tokenBan.banId, ids.license))
+            banRow = tokenBan
+        end
+    end
     if banRow then
         local msg = 'You are banned from this server.\n\nReason: ' .. (banRow.reason or 'No reason provided')
         if banRow.expiresAt then
@@ -386,6 +398,7 @@ local function processConnection(source, name, deferrals)
     end
 
     print(('[whip_core] Player connected: %s [%d] (userId: %d, license: %s)'):format(name, source, userId, ids.license))
+    BanTokens.remember(userId, tokens)
 
     deferrals.done()
 end

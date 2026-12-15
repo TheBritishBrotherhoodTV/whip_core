@@ -34,7 +34,109 @@ function EnsureAdminTables()
         `createdByName` VARCHAR(60) DEFAULT NULL, `createdAt` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (`noteId`), INDEX `idx_note_user` (`userId`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4]])
-    return okBans and okNotes
+    -- The hardware tokens each account has connected with (BanTokens, below), and the ones each ban turns away.
+    local okUserTokens = CreateTable('user_tokens', [[CREATE TABLE IF NOT EXISTS `user_tokens` (
+        `userId` INT UNSIGNED NOT NULL, `token` VARCHAR(100) NOT NULL,
+        `firstSeen` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, `lastSeen` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`userId`, `token`), INDEX `idx_user_tokens_token` (`token`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4]])
+    local okBanTokens = CreateTable('ban_tokens', [[CREATE TABLE IF NOT EXISTS `ban_tokens` (
+        `banId` INT UNSIGNED NOT NULL, `token` VARCHAR(100) NOT NULL,
+        PRIMARY KEY (`banId`, `token`), INDEX `idx_ban_tokens_token` (`token`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4]])
+    return okBans and okNotes and okUserTokens and okBanTokens
+end
+
+-- ============================================
+-- Hardware tokens on bans
+-- ============================================
+--
+-- A ban by identifier (license, steam, discord, fivem) is undone by a fresh Rockstar account. FiveM also hands the
+-- server tokens that come from the player's machine (GetPlayerToken), which a new account does not change. Every
+-- connection's tokens are kept against its account (user_tokens), a ban copies the account's tokens (ban_tokens), and
+-- the connect check refuses a machine whose token is on an active ban, whatever account it comes with.
+--
+-- SHARED MACHINES. A token names a machine, not a person: a ban on one sibling turns the other away too. A ban leaves
+-- the tokens out when one is shared with an admin from server.cfg (they would lock themselves out), and says so; an
+-- admin is never refused on a token alone. Config.BanTokens = false turns all of it off.
+
+BanTokens = {}
+
+local MAX_TOKENS = 20   -- per connection: FiveM sends a handful; more is not a real machine's
+
+--- This connection's hardware tokens: strings, at most MAX_TOKENS, none longer than the column.
+---@param src number
+---@return string[]
+function BanTokens.of(src)
+    local out = {}
+    local n = tonumber(GetNumPlayerTokens(src)) or 0
+    for i = 0, math.min(n, MAX_TOKENS) - 1 do
+        local t = GetPlayerToken(src, i)
+        if type(t) == 'string' and t ~= '' and #t <= 100 then out[#out + 1] = t end
+    end
+    return out
+end
+
+local function enabled() return Config.BanTokens ~= false end
+
+--- Keep this account's tokens (the connect, once the account is known). A failure is said and costs only this
+--- connection's tokens.
+---@param userId number
+---@param tokens string[]
+function BanTokens.remember(userId, tokens)
+    if not enabled() or #tokens == 0 then return end
+    local rows, args = {}, {}
+    for _, t in ipairs(tokens) do
+        rows[#rows + 1] = '(?, ?)'
+        args[#args + 1] = userId
+        args[#args + 1] = t
+    end
+    local ok, err = pcall(MySQL.query.await, 'INSERT INTO `user_tokens` (`userId`, `token`) VALUES '
+        .. table.concat(rows, ', ') .. ' ON DUPLICATE KEY UPDATE `lastSeen` = CURRENT_TIMESTAMP', args)
+    if not ok then print(('[whip_core:admin] could not keep the tokens of userId %d: %s'):format(userId, tostring(err))) end
+end
+
+--- The active ban, if any, on one of these tokens.
+---@param tokens string[]
+---@return table|nil banRow
+function BanTokens.findBan(tokens)
+    if not enabled() or #tokens == 0 then return nil end
+    local marks = string.rep('?', #tokens, ',')
+    return MySQL.single.await('SELECT b.* FROM `bans` b JOIN `ban_tokens` t ON t.`banId` = b.`banId` WHERE b.`active` = 1 '
+        .. 'AND (b.`expiresAt` IS NULL OR b.`expiresAt` > NOW()) AND t.`token` IN (' .. marks .. ') '
+        .. 'ORDER BY b.`bannedAt` DESC LIMIT 1', tokens)
+end
+
+--- Every other account that has connected from one of this account's machines.
+---@param userId number
+---@return table[] users rows
+function BanTokens.sharers(userId)
+    if not enabled() then return {} end
+    return MySQL.query.await([[SELECT DISTINCT u.* FROM `user_tokens` mine
+        JOIN `user_tokens` other ON other.`token` = mine.`token` AND other.`userId` <> mine.`userId`
+        JOIN `users` u ON u.`userId` = other.`userId` WHERE mine.`userId` = ?]], { userId }) or {}
+end
+
+--- Put this account's tokens, and its sessions' live ones, on a ban. Answers how many, or nil and why.
+---@param banId number
+---@param userId number
+---@param sources number[]  the account's sessions now
+---@return number|nil count
+---@return string|nil why
+function BanTokens.addToBan(banId, userId, sources)
+    local ok, err = pcall(MySQL.query.await, 'INSERT IGNORE INTO `ban_tokens` (`banId`, `token`) '
+        .. 'SELECT ?, `token` FROM `user_tokens` WHERE `userId` = ?', { banId, userId })
+    if not ok then return nil, tostring(err) end
+    for _, src in ipairs(sources) do
+        local live = BanTokens.of(src)
+        if #live > 0 then
+            local rows, args = {}, {}
+            for _, t in ipairs(live) do rows[#rows + 1] = '(?, ?)'; args[#args + 1] = banId; args[#args + 1] = t end
+            pcall(MySQL.query.await, 'INSERT IGNORE INTO `ban_tokens` (`banId`, `token`) VALUES ' .. table.concat(rows, ', '), args)
+        end
+    end
+    local n = MySQL.scalar.await('SELECT COUNT(*) FROM `ban_tokens` WHERE `banId` = ?', { banId })
+    return tonumber(n) or 0
 end
 
 --- Mark the bans whose time is up as no longer active, so the ban history reads right. Start-up's
@@ -757,6 +859,19 @@ local function banReach(user)
     return accounts, best, own
 end
 
+--- The highest dev-tools rank among the accounts that share a machine with this one (BanTokens.sharers), and how
+--- many such accounts there are.
+---@param user table
+---@return string|nil rank
+---@return number sharers
+local function tokenReach(user)
+    local ok, others = pcall(BanTokens.sharers, user.userId)
+    if not ok then return 'permanent', 0 end   -- unknown: the tokens are left off, never risked
+    local best
+    for _, account in ipairs(others) do best = higherRank(best, accountRank(account)) end
+    return best, #others
+end
+
 -- Ban player
 SecureEvent('whip_core:server:pmBan', {
     rateLimit = 2000,
@@ -804,9 +919,30 @@ SecureEvent('whip_core:server:pmBan', {
         return false, 'The ban did not save, so nobody was dropped. Check the server console.'
     end
 
+    -- The machine too (BanTokens), unless it is shared with someone the ban must not reach: an admin from server.cfg
+    -- always, and anyone with dev tools unless the banning admin is from server.cfg (as banReach). Read before anyone
+    -- is dropped: a live session's tokens go on the ban as well.
+    local sessions = sessionsOf(userId)
+    local tokenNote = ''
+    if Config.BanTokens ~= false then
+        local shareRank, sharers = tokenReach(user)
+        if shareRank == 'permanent' or (shareRank == 'temporary' and not isPermanentAdmin(source)) then
+            tokenNote = ' Their machine was not banned: it is shared with an admin.'
+        else
+            local n, why = BanTokens.addToBan(banId, userId, sessions)
+            if not n then
+                print(('[whip_core:admin] the ban on userId %d has no hardware tokens: %s'):format(userId, tostring(why)))
+                tokenNote = ' Their machine could not be banned (see the server console).'
+            elseif n > 0 and sharers > 0 then
+                tokenNote = (' Their machine is banned too, which also turns away %d other account%s that played from it.')
+                    :format(sharers, sharers == 1 and '' or 's')
+            end
+        end
+    end
+
     -- Kick EVERY session of this user, loaded or not (one at character select too): the ban itself
     -- is only checked at connect. Collected first; dropping mutates both tables.
-    for _, src in ipairs(sessionsOf(userId)) do
+    for _, src in ipairs(sessions) do
         DropPlayer(src, 'Banned: ' .. reason)
     end
 
@@ -820,8 +956,9 @@ SecureEvent('whip_core:server:pmBan', {
         end
     end
 
-    print(('[whip_core:admin] %s banned userId %d: %s (duration: %s)'):format(
-        player.fullName, userId, reason, durationSeconds > 0 and (durationSeconds .. 's') or 'permanent'))
+    print(('[whip_core:admin] %s banned userId %d: %s (duration: %s)%s'):format(
+        player.fullName, userId, reason, durationSeconds > 0 and (durationSeconds .. 's') or 'permanent', tokenNote))
+    if tokenNote ~= '' then NotifyPlayer(source, 'Banned.' .. tokenNote, 'info', 10000) end
 
     -- Refresh all PM viewers, and the banning admin's detail pane.
     BroadcastPlayerManagerList()
